@@ -1,4 +1,11 @@
 /* Card detail drawer: overview, content, plan, artifacts, tests, runs and talk. */
+/* 高频 class 串抽成常量：这些串在本文件里重复出现，抽出来省的是每一次的重复字节。
+   命名 C1..Cn 是为了省字节；每行末尾的注释写着它原本出现几次。 */
+const C1 = 'flex min-w-0 flex-wrap items-center gap-2' // ×9
+const C2 = 'flex min-w-0 flex-col gap-2' // ×10
+const C3 = 'text-caption-1-regular text-text-error-primary' // ×4
+const C4 = 'flex min-w-0 flex-col gap-1' // ×6
+const C5 = 'text-body-2-semibold text-text-primary' // ×4
 
 import { expertIconName, statusDot, uiIcon } from './icons.js'
 import { ARTIFACT_KINDS, ARTIFACT_KIND_LABEL, ARTIFACT_STATUS, ARTIFACT_STATUS_LABEL, CASE_PRIORITIES, CASE_RESULT_LABEL, CASE_RESULTS, CASE_TIERS, CASE_TIER_FULL, CASE_TIER_HINT, CASE_TIER_LABEL, CASE_TYPES, CASE_TYPE_LABEL, CODING_REVIEW_LABEL, PRIORITY_LABEL, ROLE_LABEL, SEVERITY_LABEL, TYPE_LABEL } from './labels.js'
@@ -20,11 +27,11 @@ const REVIEW_CHIP_VARIANT = { approved: 'lime', changes_requested: 'rose', pendi
 /* 行内代码块：以前 <code> 没有容器、字号跑出字阶（13px 混在 12px 里），与文件 chip 的语言不一致。 */
 const CODE_CHIP = 'shrink-0 rounded bg-background-secondary-default px-1 font-mono text-caption-1-regular text-text-secondary'
 const GROW = 'min-w-0 flex-1 basis-40'
-const ROW = 'flex min-w-0 flex-wrap items-center gap-2'
-const FIELD = 'flex min-w-0 flex-col gap-1'
+const ROW = C1
+const FIELD = C4
 const LABEL = 'text-caption-1-medium text-text-secondary'
 const SECTION = 'flex min-w-0 flex-col gap-3 rounded-xl border border-separator-border bg-background-primary-default p-4'
-const SECTION_HEAD = 'flex min-w-0 flex-wrap items-center gap-2'
+const SECTION_HEAD = C1
 const SECTION_TITLE = 'text-title-2-semibold text-text-primary'
 const SECTION_BODY = 'flex min-w-0 flex-col gap-3'
 const ACTIONS = 'flex flex-wrap items-center gap-2'
@@ -33,9 +40,9 @@ const PANEL = 'flex min-w-0 flex-col gap-2 rounded-xl border border-separator-bo
    身份行变成一列一字，整块高度飙到几千像素（视觉验收 640px 实测）。 */
 const PANEL_HEAD = 'flex min-w-0 flex-wrap items-start gap-2'
 const PANEL_LINE = 'min-w-0 break-words text-body-2-semibold text-text-primary'
-const ART_TITLE = 'text-body-2-semibold text-text-primary'
+const ART_TITLE = C5
 const ART_REF = 'break-words font-mono text-caption-1-regular text-text-secondary'
-const ERR_TEXT = 'text-caption-1-regular text-text-error-primary'
+const ERR_TEXT = C3
 const OK_TEXT = 'text-caption-1-regular text-state-success-text'
 const WARN_TEXT = 'whitespace-nowrap text-caption-1-semibold text-text-error-primary'
 const LIST_LINE = 'flex min-w-0 items-center gap-2 border-b border-separator-border py-2 last:border-b-0'
@@ -1237,7 +1244,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
   /* 改定义：接口 / shell / 数据库 / 浏览器各一组字段，一次保存。 */
   const caseEditBlock = () => {
     if (caseEdit === null) return null
-    const line = (label, node) => h('label', { className: 'flex min-w-0 flex-col gap-1' },
+    const line = (label, node) => h('label', { className: C4 },
       h('span', { className: 'text-caption-2-medium text-text-secondary' }, label),
       node,
     )
@@ -1284,7 +1291,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
     }
     return h('div', { className: 'flex min-w-0 flex-col gap-3 rounded-xl border border-separator-border bg-background-secondary-default p-3', 'data-case-edit': '' },
       h('div', { className: 'flex items-center justify-between gap-2' },
-        h('div', { className: 'text-body-2-semibold text-text-primary' }, '编辑用例：' + caseEdit.title),
+        h('div', { className: C5 }, '编辑用例：' + caseEdit.title),
         h(Button, { variant: 'ghost', size: 'sm', onClick: () => setCaseEdit(null) }, '取消'),
       ),
       fields,
@@ -1305,7 +1312,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
     const gapSet = new Set(testPlanGaps.map(gap => gap.tier))
     return h('details', { className: PANEL, 'data-test-plan': '' },
       h('summary', { className: 'flex cursor-pointer list-none flex-wrap items-center gap-2 border-b border-separator-border px-4 py-3 [&::-webkit-details-marker]:hidden', 'data-test-plan-summary': '' },
-        h('span', { className: 'text-body-2-semibold text-text-primary' }, '三层测试'),
+        h('span', { className: C5 }, '三层测试'),
         required.map(row => h(ChipField, {
           key: row.tier,
           variant: row.applicable === false ? 'neutral' : (row.fail > 0 ? 'rose' : (row.executable === 0 ? 'yellow' : 'lime')),
@@ -1480,14 +1487,14 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                  评审通过 / 要求修改 常显；意见输入默认收起，点「写意见」再展开。 */
               (() => {
                 const done = coding.review.status
-                return h('div', { className: 'flex min-w-0 flex-wrap items-center gap-2', 'data-review-actions': '' },
+                return h('div', { className: C1, 'data-review-actions': '' },
                   h(Button, { variant: 'primary', size: 'sm', disabled: busy, onClick: () => void reviewCoding('approved') }, busy ? '提交中…' : '评审通过'),
                   h(Button, { variant: 'secondary', size: 'sm', disabled: busy, onClick: () => void reviewCoding('changes_requested') }, '要求修改'),
                   h(Button, { variant: 'ghost', size: 'sm', 'data-review-note-toggle': '', onClick: () => setNoteOpen(!noteOpen) }, noteOpen ? '收起意见' : '写意见'),
                   noteOpen ? null : h('span', { className: HINT }, `${done === 'approved' ? '已通过' : done === 'changes_requested' ? '已要求修改' : '待评审'}；意见可写可不写`),
                 )
               })(),
-              noteOpen ? h('div', { className: 'flex min-w-0 flex-wrap items-center gap-2' },
+              noteOpen ? h('div', { className: C1 },
                 h(TextField, { size: 'small', style: { flex: 1 }, value: reviewNote, placeholder: '评审意见（可选，写清文件/行为什么/怎么改）', onChange: event => setReviewNote(event.target.value) }),
               ) : null,
               ),
@@ -1552,7 +1559,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                   Number(item.additions) > 0 ? h('span', { className: 'shrink-0 tabular-nums text-caption-1-regular text-state-success-text' }, `+${item.additions}`) : null,
                   Number(item.deletions) > 0 ? h('span', { className: 'shrink-0 tabular-nums text-caption-1-regular text-text-error-primary' }, `−${item.deletions}`) : null,
                 )
-                return h('div', { className: 'flex min-w-0 flex-col gap-1', 'data-coding-files': '' },
+                return h('div', { className: C4, 'data-coding-files': '' },
                   h('div', { className: 'flex min-w-0 flex-wrap items-baseline gap-2 text-caption-1-regular' },
                     h('span', { className: 'text-text-secondary' }, `${files.length} 个文件`),
                     totals.add > 0 ? h('span', { className: 'tabular-nums text-state-success-text' }, `+${totals.add}`) : null,
@@ -1692,7 +1699,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                   h('span', { className: 'min-w-0 whitespace-pre-wrap break-words' }, line === '' ? ' ' : line))),
                 data.truncated === true ? h('div', { className: HINT }, '文件太大，只显示前 200 KB') : null)
             }
-            return h('div', { className: 'flex min-w-0 flex-col gap-2' },
+            return h('div', { className: C2 },
               h('div', { className: ROW, style: { gap: 8, alignItems: 'center' } },
                 h(ChipField, { variant: 'gray', 'data-diff-range': '1' }, diffView.rangeLabel || `${diffView.branch || '(无分支)'} ← ${diffView.base}`),
                 h('span', { className: HINT, 'data-diff-totals': `${totals.files}-${totals.additions}-${totals.deletions}` },
@@ -1751,12 +1758,12 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                 ? null
                 : (selected === null
                   ? h('div', { className: HINT }, '在文件树里选一个文件，看它的改动内容。')
-                  : h('div', { className: 'flex min-w-0 flex-col gap-2', 'data-diff-content': selected.path },
-                    h('div', { className: 'flex min-w-0 flex-wrap items-center gap-2' },
+                  : h('div', { className: C2, 'data-diff-content': selected.path },
+                    h('div', { className: C1 },
                       h('span', { className: 'font-mono text-caption-1-regular text-text-primary' }, selected.path),
                       h('span', { className: changeClass(selected), 'data-change': selected.change }, changeLabel(selected)),
                       h('span', { className: 'text-caption-1-regular text-state-success-text' }, `+${selected.additions}`),
-                      h('span', { className: 'text-caption-1-regular text-text-error-primary' }, `−${selected.deletions}`),
+                      h('span', { className: C3 }, `−${selected.deletions}`),
                       selected.binary === true ? h('span', { className: HINT }, '二进制') : null,
                       selected.truncated === true ? h('span', { className: HINT }, '已截断') : null,
                       h('span', { className: GROW }),
@@ -2105,12 +2112,12 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                 h('div', { className: 'flex min-w-0 flex-wrap items-center justify-between gap-2 text-body-2-semibold text-text-primary' },
                   h('b', null, gate.ready ? '可以进「已完成」' : `还差 ${gate.blockers.length} 项`),
                   h(Button, { variant: 'ghost', size: 'sm', onClick: () => void checkGate() }, '重新检查')),
-                (gate.blockers ?? []).map(line => h('div', { key: line, className: 'text-caption-1-regular text-text-error-primary', 'data-kind': 'block' }, `${line}`)),
+                (gate.blockers ?? []).map(line => h('div', { key: line, className: C3, 'data-kind': 'block' }, `${line}`)),
                 (gate.warnings ?? []).map(line => h('div', { key: line, className: 'text-caption-1-regular text-text-secondary', 'data-kind': 'warn' }, `${line}`)),
                 (gate.blockers ?? []).length === 0 && (gate.warnings ?? []).length === 0
                   ? h('div', { className: HINT }, '没有遗留项。') : null),
           task.signoff === null || task.signoff === undefined
-            ? h('div', { className: 'flex min-w-0 flex-col gap-2' },
+            ? h('div', { className: C2 },
                 h('div', { className: ROW, style: { gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
                   h(TextField, {
                     style: { flex: '1 1 260px' },
@@ -2147,9 +2154,9 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                   h('span', { className: 'min-w-0 break-words' }, `${task.signoff.by} 于 ${fmtTime(task.signoff.at)} 签字：${task.signoff.note}`),
                   h(Button, { variant: 'ghost', size: 'sm', onClick: () => void signOff('clear') }, '取消签字')),
                 ['agent', 'ai'].includes(String(task.signoff.actorKind ?? ''))
-                  ? h('div', { className: 'flex min-w-0 flex-col gap-2', 'data-ai-signoff': '' },
+                  ? h('div', { className: C2, 'data-ai-signoff': '' },
                     h('span', { className: 'text-caption-1-regular text-text-warning-primary' }, '这是 AI 代签（actorKind=agent）：准出只认人工签字。在下面写一句结论直接签即可覆盖这条——两条都会留在历史里，不用先点「取消签字」。'),
-                    h('div', { className: 'flex min-w-0 flex-wrap items-center gap-2' },
+                    h('div', { className: C1 },
                       h(TextField, {
                         style: { flex: '1 1 220px' },
                         value: gateNote,
@@ -2248,7 +2255,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
             const forced = String(cfg.isolation ?? '') === 'worktree' && sandbox !== 'danger-full-access'
             const label = value => value === 'read-only' ? '只读' : value === 'danger-full-access' ? '无沙箱' : '只写工作区'
             const live = (policy.live ?? []).find(item => item.taskId === task.id)
-            return h('div', { className: 'flex min-w-0 flex-col gap-1' },
+            return h('div', { className: C4 },
               h('div', { className: HINT, 'data-dispatch-policy': '' },
                 `本次派单：沙箱 ${label(forced ? 'danger-full-access' : sandbox)}${configuredSandbox === 'read-only' ? '（专家设为只读）' : forced ? '（worktree 隔离自动提权）' : allow ? '（自动批准 = 完全权限）' : ''} · 提权审批 ${allow ? '自动批准（直接完全权限运行）' : '自动拒绝（只做沙箱内的事）'}${live?.preset ? ` · 本会话实际 ${label(String(live.preset))}` : ''}`),
               h('div', { className: HINT }, '只对 Studio 派单的会话生效；你在侧栏手动新开的会话仍按 DSH 自己的权限档位。'))
@@ -2439,7 +2446,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                 onChange: event => setPlan({ ...plan, due: event.target.value }),
               }),
               plan.due.trim() !== '' && fromDateInput(plan.due) === 0
-                ? h('div', { className: 'text-caption-1-regular text-text-error-primary', role: 'status', 'data-due-invalid': '' }, '日期看不懂，请用 YYYY-MM-DD（例：2026-12-01）')
+                ? h('div', { className: C3, role: 'status', 'data-due-invalid': '' }, '日期看不懂，请用 YYYY-MM-DD（例：2026-12-01）')
                 : null,
             ),
           ),
@@ -2517,7 +2524,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
         h('div', { className: SECTION_BODY },
           designDrafts.length === 0
             ? h(EmptyState, { title: '还没有设计稿：加两稿以上才好比较' })
-            : h('div', { className: 'flex min-w-0 flex-col gap-2' }, designDrafts.map(item => h('div', {
+            : h('div', { className: C2 }, designDrafts.map(item => h('div', {
               key: item.id,
               'data-drawer-draft': item.id,
               className: 'flex min-w-0 items-start justify-between gap-4 rounded-xl border border-separator-border p-3'
@@ -2630,7 +2637,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                 : null,
               visibleArtifacts.length === 0
                 ? h('div', { className: HINT }, '没有匹配的交付物')
-                : visibleArtifacts.map(item => h('div', { key: item.id, className: 'flex min-w-0 flex-col gap-2', 'data-drawer-artifact': item.id }, h('div', {
+                : visibleArtifacts.map(item => h('div', { key: item.id, className: C2, 'data-drawer-artifact': item.id }, h('div', {
               className: LIST_ROW + (artifactHasBody(item) ? '' : ' bg-background-tertiary-error'),
               'data-missing': artifactHasBody(item) ? '0' : '1',
             },
@@ -2754,7 +2761,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
           caseEditBlock(),
           caseRun.busy ? h('div', { className: 'sticky top-0 z-10 rounded-lg bg-background-primary-default px-2 py-1 text-caption-1-regular text-text-secondary', 'data-case-running': '' }, '正在跑用例…') : null,
           caseRun.note === '' ? null : h('div', { className: HINT, style: { position: 'sticky', top: 0, zIndex: 5, background: 'inherit' }, 'data-run-note': '' }, caseRun.note),
-          h('div', { className: 'flex min-w-0 flex-wrap items-center gap-2', 'data-case-filter': '' },
+          h('div', { className: C1, 'data-case-filter': '' },
             ...[['all', '全部', caseSum.total], ['pending', '未跑', casePending], ['fail', '不通过', caseFail], ['skip', '跳过', caseSkip], ['pass', '通过', casePass]]
               .map(([id, label, count]) => h(ChipField, {
                 key: id, variant: caseFilter === id ? 'soft' : 'gray', className: 'cursor-pointer',
@@ -2822,7 +2829,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                 item.expected === '' ? null : h('div', { className: 'md-content min-w-0 text-caption-1-regular text-text-secondary', 'data-case-expected': '' },
                   h('span', { className: HINT }, '期望：'),
                   renderMarkdown(item.expected)),
-              expandedCaseIds.has(item.id) === true ? h('div', { className: 'flex min-w-0 flex-col gap-1', 'data-case-details': '' },
+              expandedCaseIds.has(item.id) === true ? h('div', { className: C4, 'data-case-details': '' },
               // 四种可执行用例各显示自己的定义。以前这里是一个三元链，db 那条永远走不到。
               (() => {
                 if (item.browser != null) {
@@ -3025,7 +3032,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
           },
             h('span', { className: 'w-[86px] shrink-0 text-caption-1-regular text-text-tertiary tabular-nums' }, fmtTime(item.at)),
             h('div', { className: 'flex min-w-0 flex-1 flex-col gap-0.5' },
-              h('div', { className: 'flex min-w-0 flex-wrap items-center gap-2' },
+              h('div', { className: C1 },
                 h(ChipField, { variant: 'soft' }, label),
                 item.by ? h('span', { className: HINT }, String(item.by)) : null),
               (item.note === undefined || item.note === '') ? null : h('div', { className: 'break-words text-caption-1-regular text-text-secondary' }, String(item.note)),
@@ -3041,7 +3048,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
               ? h(Button, { variant: 'ghost', size: 'xs', 'data-history-load-all': '', disabled: historyBusy, onClick: loadFullHistory }, historyBusy ? '加载中…' : `加载全部 ${total} 条`)
               : null,
             h('span', { className: HINT }, '最新的在最上面')),
-          h('ol', { className: 'flex min-w-0 flex-col gap-2' }, recent.map(row)),
+          h('ol', { className: C2 }, recent.map(row)),
           rest.length === 0 ? null : h('details', { className: 'rounded-lg border border-separator-border px-3 py-2', 'data-history-rest': '' },
             h('summary', { className: 'cursor-pointer text-caption-1-regular text-text-secondary' }, `展开其余 ${rest.length} 条`),
             h('ol', { className: 'mt-2 flex min-w-0 flex-col gap-2' }, rest.map(row))),
@@ -3054,7 +3061,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
           ? h(EmptyState, { title: '还没有评论。', hint: '在下面输入，或用 @专家名 直接点名派活。' })
           : commentList === null
             ? h('div', { className: HINT, style: { padding: '8px 2px' } }, '载入评论…')
-            : h('div', { className: 'flex min-w-0 flex-col gap-2', 'data-drawer-comments': '' },
+            : h('div', { className: C2, 'data-drawer-comments': '' },
             commentList.slice().reverse().map(item => {
               const experts = state.config?.experts ?? []
               const expert = experts.find(entry => entry.name === item.author)
@@ -3090,9 +3097,9 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                     + (human ? 'border-transparent bg-accent-600 text-text-white' : 'border-separator-border bg-background-secondary-default text-text-secondary'),
                 },
                   human ? h('span', { className: 'text-caption-1-semibold' }, who.slice(0, 1)) : h('span', { className: 'flex items-center justify-center' }, uiIcon(h, expertIconName(expert)))),
-                h('div', { className: 'flex min-w-0 flex-col gap-1' },
-                  h('div', { className: 'flex min-w-0 flex-wrap items-center gap-2' },
-                    h('span', { className: 'text-body-2-semibold text-text-primary' }, who),
+                h('div', { className: C4 },
+                  h('div', { className: C1 },
+                    h('span', { className: C5 }, who),
                     h('span', { className: 'rounded-full border border-separator-border px-2 text-caption-1-regular text-text-tertiary' }, human ? (mine ? '我提出' : '人提出') : 'AI 回复'),
                     expert !== undefined && expert.domain !== '' ? h(ChipField, { variant: 'gray', 'data-role': expert.role }, expert.domain) : null,
                     h('div', { className: 'ml-auto flex items-center gap-1' },
@@ -3102,7 +3109,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                     ),
                   ),
                   commentEdit !== null && commentEdit.id === item.id
-                    ? h('div', { className: 'flex min-w-0 flex-col gap-2' },
+                    ? h('div', { className: C2 },
                       h(TextAreaField, {
                         rows: 3, value: commentEdit.body, 'aria-label': '编辑评论',
                         onChange: event => setCommentEdit({ ...commentEdit, body: event.target.value }),
@@ -3145,7 +3152,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
             onClose: () => setPicker(null),
           })
           : null,
-        h('div', { className: 'flex min-w-0 flex-col gap-2', 'data-drawer-composer': '' },
+        h('div', { className: C2, 'data-drawer-composer': '' },
         h(TextAreaField, {
           style: { minHeight: 58 },
           placeholder: '支持 Markdown：`# 标题`、`**粗体**`、`` `代码` ``、``` 代码块 ```、`- 列表`、`| 表格 |`；打「@」选专家派活。',

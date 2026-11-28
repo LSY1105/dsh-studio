@@ -11,6 +11,9 @@
  * 最外层容器是纯 Tailwind（设置页外壳已迁 BoardUI），不再借旧的 panel 类过渡。
  * 免得分区卡片外面再套一层卡片边框。
  */
+/* 高频 class 串抽成常量：这些串在本文件里重复出现，抽出来省的是每一次的重复字节。
+   命名 C1..Cn 是为了省字节；每行末尾的注释写着它原本出现几次。 */
+const C1 = 'flex min-w-0 flex-col gap-1' // ×6
 
 import { uiIcon, expertIconName } from '../icons.js'
 import { ROLE_LABEL, knownRoles } from '../labels.js'
@@ -26,7 +29,7 @@ const SECTION = 'flex min-w-0 flex-col gap-3 rounded-xl border border-separator-
 const SECTION_HEAD = 'flex flex-wrap items-start justify-between gap-3'
 const SECTION_TITLE = 'text-title-2-semibold text-text-primary'
 const DESC = 'text-caption-1-regular text-text-tertiary'
-const FIELD = 'flex min-w-0 flex-col gap-1'
+const FIELD = C1
 const LABEL = 'text-caption-1-medium text-text-secondary'
 const HINT = 'text-caption-1-regular text-text-tertiary'
 const ERR = 'text-caption-1-regular text-text-error-primary'
@@ -41,7 +44,7 @@ const LISTROW_ACTIONS = 'flex shrink-0 flex-wrap items-center gap-2'
 function listSection({ h, title, hint, addLabel, onAdd, rows, empty, hook, extra }) {
   return h('div', { className: SECTION, 'data-section': hook },
     h('div', { className: SECTION_HEAD },
-      h('div', { className: 'flex min-w-0 flex-col gap-1' },
+      h('div', { className: C1 },
         h('div', { className: SECTION_TITLE }, title),
         hint === undefined || hint === null ? null : h('div', { className: DESC }, hint),
       ),
@@ -601,7 +604,7 @@ export function TestingPanel({ config, onChanged }) {
     form,
     h('div', { className: SECTION, 'data-section': 'run-flags' },
       h('div', { className: SECTION_HEAD },
-        h('div', { className: 'flex min-w-0 flex-col gap-1' },
+        h('div', { className: C1 },
           h('div', { className: SECTION_TITLE }, '执行开关'),
           h('div', { className: DESC }, '默认都关：打开等于把宿主机的能力交给看板使用者'),
         ),
@@ -682,7 +685,7 @@ export function TestingPanel({ config, onChanged }) {
     ),
     h('div', { className: SECTION, 'data-section': 'webhooks' },
       h('div', { className: SECTION_HEAD },
-        h('div', { className: 'flex min-w-0 flex-col gap-1' }, h('div', { className: SECTION_TITLE }, '出站 webhook')),
+        h('div', { className: C1 }, h('div', { className: SECTION_TITLE }, '出站 webhook')),
         h(Button, { variant: 'secondary', size: 'sm', disabled: busy, onClick: () => setHooks(list => [...list, { url: '', events: ['task/moved'], enabled: true }]) }, '加一个'),
       ),
       hooks.length === 0
@@ -714,7 +717,7 @@ export function TestingPanel({ config, onChanged }) {
     ),
     h('div', { className: SECTION, 'data-section': 'test-envs' },
       h('div', { className: SECTION_HEAD },
-        h('div', { className: 'flex min-w-0 flex-col gap-1' }, h('div', { className: SECTION_TITLE }, '测试环境')),
+        h('div', { className: C1 }, h('div', { className: SECTION_TITLE }, '测试环境')),
         h(Button, { variant: 'secondary', size: 'sm', disabled: busy, onClick: () => setDraft({ name: '', baseUrl: '' }) }, '新增环境'),
       ),
       envs.length === 0
@@ -820,7 +823,7 @@ export function EnvironmentsPanel({ config, onChanged }) {
   return h('div', { className: PANE, 'data-panel': 'people-environments' },
     h('div', { className: SECTION, 'data-section': 'environments' },
       h('div', { className: SECTION_HEAD },
-        h('div', { className: 'flex min-w-0 flex-col gap-1' },
+        h('div', { className: C1 },
           h('div', { className: SECTION_TITLE }, '部署环境'),
           h('div', { className: DESC }, '只登记，不触发'),
         ),

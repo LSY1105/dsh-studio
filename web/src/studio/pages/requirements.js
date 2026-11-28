@@ -1,4 +1,12 @@
 /* Page-level components lifted out of client.src.js; shared handles come from the studio context. */
+/* 高频 class 串抽成常量：这些串在本文件里重复出现，抽出来省的是每一次的重复字节。
+   命名 C1..Cn 是为了省字节；每行末尾的注释写着它原本出现几次。 */
+const C1 = 'text-body-2-medium text-text-primary' // ×7
+const C2 = 'text-caption-1-regular text-text-error-primary' // ×4
+const C3 = 'flex min-w-0 flex-col gap-3' // ×6
+const C4 = 'flex flex-wrap items-center gap-2' // ×5
+const C5 = 'flex min-w-0 flex-col gap-1' // ×4
+const C6 = 'flex min-w-0 flex-col gap-2' // ×4
 
 import { fmtTime, fmtDate } from '../format.js'
 import { Table, TableHeader, TableColumn, TableBody, TableRow, TableCell } from '../../components/base/table/table'
@@ -18,9 +26,9 @@ import { PAGE, PANEL, PANEL_HEAD, PANEL_BODY } from './layout.js'
    而分区自己 overflow-hidden，里面的内容就被裁掉（工作台出现「空条」的根因）。 */
 const HINT = 'text-caption-1-regular text-text-tertiary'
 const LABEL = 'text-caption-1-medium text-text-secondary'
-const FIELD = 'flex min-w-0 flex-col gap-1'
+const FIELD = C5
 const ROW = 'flex min-w-0 flex-wrap items-center gap-2'
-const ACTIONS = 'flex flex-wrap items-center gap-2'
+const ACTIONS = C4
 const LISTROW = 'flex min-w-0 items-start justify-between gap-4 border-b border-separator-border py-3 last:border-b-0'
 const LISTROW_MAIN = 'flex min-w-0 flex-1 flex-col gap-1'
 const STATBOX = 'flex min-w-0 flex-col gap-1 rounded-lg border border-separator-border bg-background-primary-default px-3 py-2'
@@ -28,7 +36,7 @@ const STATVALUE = 'text-title-2-semibold text-text-primary tabular-nums'
 const CODE = 'inline-flex items-center rounded-md border border-separator-border bg-background-secondary-default px-1 font-mono text-caption-1-regular text-text-secondary'
 const LINK = 'text-caption-1-medium text-accent-600 hover:underline'
 const SECTION = 'mt-4 flex flex-wrap items-center gap-2 text-caption-1-medium text-text-tertiary'
-const SECTION_BODY = 'flex min-w-0 flex-col gap-2'
+const SECTION_BODY = C6
 const MOUNT = 'rounded-xl border border-separator-border bg-background-secondary-default px-3 py-3'
 
 export     function RequirementsPage({ state, onOpenTask, onChanged, createSignal, focusReq }) {
@@ -365,7 +373,7 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
           }, String(message.content ?? ''))),
         ]
         if (intake.busy === true) bubbles.push(h('div', { key: 'busy', className: HINT }, '模型正在结合项目沉淀思考…'))
-        return h('div', { 'data-intake-ui': '', className: 'flex min-w-0 flex-col gap-3' },
+        return h('div', { 'data-intake-ui': '', className: C3 },
           h('div', { className: FIELD },
             h('div', { className: LABEL }, '参考项目（会读这个项目已有的需求 / PRD / 卡）'),
             h(Select, {
@@ -373,16 +381,16 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
               onChange: event => setForm({ ...form, project: event.target.value }),
             }),
           ),
-          h('div', { className: 'flex min-w-0 flex-col gap-2', 'data-intake-messages': '' }, bubbles),
+          h('div', { className: C6, 'data-intake-messages': '' }, bubbles),
           intake.error === null ? null : (() => {
             /* 权限拒绝不是「模型没回上来」：把服务端那句原话放出来，别让人以为是模型挂了。 */
             const denied = /不在成员名单|需要成员权限|需要管理员权限|权限名单/.test(String(intake.error))
-            return h('div', { className: 'text-caption-1-regular text-text-error-primary', 'data-intake-error': '' },
+            return h('div', { className: C2, 'data-intake-error': '' },
               denied
                 ? `权限不足：${intake.error}`
                 : `模型没回上来：${intake.error}（可以重试，或切「直接填写」）`)
           })(),
-          h('div', { className: 'flex min-w-0 flex-col gap-2' },
+          h('div', { className: C6 },
             h(TextAreaField, {
               rows: 3, value: intake.input, 'aria-label': '回答当前问题',
               placeholder: messages.length === 0 ? '例：管理后台登录失败要锁定账号，防止暴力破解' : '接着回答，想到多少写多少',
@@ -393,7 +401,7 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
                 }
               },
             }),
-            h('div', { className: 'flex flex-wrap items-center gap-2' },
+            h('div', { className: C4 },
               h(Button, { variant: 'primary', size: 'sm', disabled: intake.busy || String(intake.input ?? '').trim() === '', onClick: () => void submitIntake() }, intake.busy ? '思考中…' : '发送'),
               h(Button, { variant: 'secondary', size: 'sm', disabled: intake.busy || messages.length < 2, onClick: () => void draftIntake() }, '整理成 PRD 草稿'),
               messages.length === 0 ? null : h(Button, { variant: 'ghost', size: 'sm', onClick: startIntake }, '重新开始'))),
@@ -684,8 +692,8 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
           intake === null ? h(Button, { key: 'save', variant: 'primary', size: 'sm', disabled: busy, onClick: () => void save() }, busy ? '保存中…' : '保存需求') : null,
         ],
       },
-        h('div', { className: 'flex min-w-0 flex-col gap-3', 'data-intake': intake === null ? '0' : '1', 'data-form-id': form.id ?? 'new', 'data-chat-draft': form.fromChat === true ? '1' : '0' },
-          h('div', { className: 'flex flex-wrap items-center gap-2', 'data-intake-switch': '' },
+        h('div', { className: C3, 'data-intake': intake === null ? '0' : '1', 'data-form-id': form.id ?? 'new', 'data-chat-draft': form.fromChat === true ? '1' : '0' },
+          h('div', { className: C4, 'data-intake-switch': '' },
             h(Button, { variant: intake === null ? 'secondary' : 'ghost', size: 'sm', onClick: startIntake }, '先聊清楚'),
             h(Button, { variant: intake === null ? 'ghost' : 'secondary', size: 'sm', onClick: () => setIntake(null) }, '直接填写'),
             h('span', { className: HINT }, intake === null ? '不知道怎么填？用 5 个问题把需求聊成文档' : '答完会生成一份可编辑的 PRD 草稿')),
@@ -779,7 +787,7 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
         const links = current.links ?? {}
         const folder = current.folder ?? {}
         const link = (label, url) => url === '' ? null : h('a', { className: LINK, href: url, target: '_blank', rel: 'noreferrer' }, label)
-        return h('div', { className: 'flex min-w-0 flex-col gap-3', 'data-requirement-body': '', 'data-req-pane': reqPane },
+        return h('div', { className: C3, 'data-requirement-body': '', 'data-req-pane': reqPane },
           h('div', { className: 'flex min-w-0 flex-wrap items-start justify-between gap-3' },
             h('div', null,
               h('div', { className: 'font-mono text-caption-1-medium text-text-tertiary' }, current.code || current.id),
@@ -868,10 +876,10 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
               h('div', { className: PANEL_BODY },
                 comments.length === 0
                   ? h('div', { className: HINT }, '产品说「这里还要考虑退货」、架构问「边界含不含加盟」，都写在这里：需求页能直接看到，不用翻卡片的评论。')
-                  : h('div', { className: 'flex min-w-0 flex-col gap-3', 'data-requirement-comment-list': '' },
+                  : h('div', { className: C3, 'data-requirement-comment-list': '' },
                     comments.map((comment, index) => h('div', { key: comment.id, className: 'flex min-w-0 flex-col gap-1 border-b border-separator-border pb-3 last:border-b-0 last:pb-0', 'data-requirement-comment': comment.id },
-                      h('div', { className: 'flex flex-wrap items-center gap-2' },
-                        h('span', { className: 'text-body-2-medium text-text-primary' }, comment.by || '人'),
+                      h('div', { className: C4 },
+                        h('span', { className: C1 }, comment.by || '人'),
                         h('span', { className: HINT }, fmtTime(comment.at)),
                         (comment.edits ?? []).length > 0 ? h(Chip, { color: 'gray' }, `改过 ${comment.edits.length} 次`) : null,
                         h(Button, { variant: 'ghost', size: 'sm', className: 'ms-auto', disabled: commentBusy, onClick: () => void removeComment(comment) }, '删除'),
@@ -1130,7 +1138,7 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
                   gate.ready ? '可以交付' : `还差 ${gate.blockers.length} 项`),
               ),
               h('div', { className: PANEL_BODY },
-                h('div', { className: 'flex min-w-0 flex-col gap-1', 'data-check-progress': pct },
+                h('div', { className: C5, 'data-check-progress': pct },
                   h(ProgressTrack, { percentage: pct, size: 'sm' }),
                   h('div', { className: HINT },
                     `${pct}% · ${done}/${tasks.length} 张卡完成 · 功能点覆盖 ${covered}/${pointTotal} · 用例通过 ${casePass}/${caseTotal}`),
@@ -1145,7 +1153,7 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
                   const rest = items.slice(5)
                   const row = item => h('div', {
                     key: item.kind + ':' + item.line,
-                    className: item.kind === 'block' ? 'text-caption-1-regular text-text-error-primary' : 'text-caption-1-regular text-status-yellow-text',
+                    className: item.kind === 'block' ? C2 : 'text-caption-1-regular text-status-yellow-text',
                     'data-kind': item.kind,
                   }, item.line)
                   return [
@@ -1183,7 +1191,7 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
               ),
             )
           })(),
-          h('div', { 'data-req-panel': 'artifacts', className: 'flex min-w-0 flex-col gap-3' },
+          h('div', { 'data-req-panel': 'artifacts', className: C3 },
           h('div', { className: SECTION }, '交付物归档（飞书云盘）',
             h('div', { className: ACTIONS },
               folder.url ? h('a', { className: LINK, href: folder.url, target: '_blank', rel: 'noreferrer' }, '打开文件夹') : null,
@@ -1206,7 +1214,7 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
                 artifacts.map(item => h('div', { key: `${item.task.id}:${item.id}`, className: LISTROW, 'data-req-artifact': item.id },
                   h('div', { className: LISTROW_MAIN },
                     h('div', { className: 'flex min-w-0 flex-wrap items-center gap-2' },
-                      h('b', { className: 'text-body-2-medium text-text-primary' }, item.title || '（未命名交付物）'),
+                      h('b', { className: C1 }, item.title || '（未命名交付物）'),
                       h(Chip, { color: 'soft' }, ARTIFACT_KIND_LABEL[item.kind] ?? item.kind ?? '其它'),
                       h(Chip, { color: item.doc?.url ? 'lime' : 'gray' }, item.doc?.url ? '已归档' : (ARTIFACT_STATUS_LABEL[item.status] ?? item.status ?? '草稿')),
                     ),
@@ -1219,8 +1227,8 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
           ),
           current.baseline
             ? h('div', { className: 'flex flex-wrap items-center justify-between gap-3 rounded-lg border border-separator-border bg-background-secondary-default px-3 py-2' },
-              h('div', { className: 'flex min-w-0 flex-col gap-1' },
-                h('b', { className: 'text-body-2-medium text-text-primary' }, `当前基线 ${current.baseline.version}`),
+              h('div', { className: C5 },
+                h('b', { className: C1 }, `当前基线 ${current.baseline.version}`),
                 h('span', null, `${current.baseline.title} · 生效于 ${fmtTime(current.baseline.at)} · ${current.baseline.by || '人'} · 正文 ${current.baseline.contentLength ?? 0} 字`),
               ),
               h(Button, { variant: 'ghost', size: 'sm', title: '把当前文档和这份基线逐行比一遍（只读）', onClick: () => void compareBaseline() }, baseDiff === null ? '对比基线' : '收起对比'),
@@ -1228,8 +1236,8 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
               h(Button, { variant: 'ghost', size: 'sm', onClick: () => void clearBaseline() }, '取消基线'),
             )
             : h('div', { className: 'flex flex-wrap items-center justify-between gap-3 rounded-lg border border-separator-border px-3 py-2', 'data-empty': '1' },
-              h('div', { className: 'flex min-w-0 flex-col gap-1' },
-                h('b', { className: 'text-body-2-medium text-text-primary' }, '还没有基线'),
+              h('div', { className: C5 },
+                h('b', { className: C1 }, '还没有基线'),
                 h('span', null, 'PRD 评审通过后点「设为基线」，之后建的卡都会记下用的是哪一版。'),
               ),
             ),
@@ -1331,9 +1339,9 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
             ),
           ),
           ),
-          h('div', { 'data-req-panel': 'accept', className: 'flex min-w-0 flex-col gap-3' },
+          h('div', { 'data-req-panel': 'accept', className: C3 },
           h('div', { className: SECTION },
-            h('div', { className: 'text-body-2-medium text-text-primary' }, '需求变更影响面'),
+            h('div', { className: C1 }, '需求变更影响面'),
             h('div', { className: 'max-w-2xl text-caption-1-regular text-text-tertiary' }, '需求一改，下面这些卡和用例就要重看。点一下现算，不改任何数据。'),
           ),
           h('div', { className: ROW, style: { gap: 8, alignItems: 'center', marginBottom: 8 } },
@@ -1352,14 +1360,14 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
               impact.cards.length > 12 ? h('div', { className: HINT }, `还有 ${impact.cards.length - 12} 张`) : null,
             ),
           h('div', { className: SECTION },
-            h('div', { className: 'text-body-2-medium text-text-primary' }, '功能点与可追溯矩阵'),
+            h('div', { className: C1 }, '功能点与可追溯矩阵'),
             h('div', { className: 'max-w-2xl text-caption-1-regular text-text-tertiary' }, '功能点是需求的骨架：一条功能点对若干张卡、若干条用例。卡和用例上都挂 pointId，这里就能看出哪条没人做、哪条没被验证。'),
           ),
           matrixState.status === 'loading'
             ? h('div', { className: HINT, style: { padding: '8px 0' }, 'data-matrix-loading': '' }, '正在读功能点与矩阵…')
             : matrixState.status === 'error'
               ? h('div', { className: 'flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-border-error-default bg-background-secondary-default px-3 py-2', 'data-matrix-error': '' },
-                h('span', { className: 'text-caption-1-regular text-text-error-primary' }, `读不到功能点：${matrixState.error}`),
+                h('span', { className: C2 }, `读不到功能点：${matrixState.error}`),
                 h(Button, { variant: 'secondary', size: 'sm', onClick: () => void loadMatrix(current.id) }, '重试'),
                 h('span', { className: HINT }, '这不是「没有功能点」—— 先别急着加新的'))
               : matrix === null
@@ -1619,7 +1627,7 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
       })()
 
 return h('div', { className: PAGE, 'data-requirements-page': '' },
-        error !== null ? h('div', { className: 'text-caption-1-regular text-text-error-primary', style: { marginBottom: 12 } }, error) : null,
+        error !== null ? h('div', { className: C2, style: { marginBottom: 12 } }, error) : null,
         formPanel,
         /* 工具栏是页面级动作，必须放在两列网格之外：
            以前它和「列表」「明细」一起塞进 grid-cols-[20rem_1fr]（两列三个子元素），
@@ -1632,7 +1640,7 @@ return h('div', { className: PAGE, 'data-requirements-page': '' },
           }, '新建需求'),
         ),
         h('div', { className: 'grid grid-cols-1 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)]' },
-          h('div', { className: 'flex min-w-0 flex-col gap-2', 'data-requirement-list': '' },
+          h('div', { className: C6, 'data-requirement-list': '' },
             /* 左栏只有 20rem：三件挤一行会折成三行，所以分两行——
                第一行「计数 + 来源筛选」，第二行搜索独占宽度。内联的 190×28 去掉了。 */
             h('div', { className: 'flex items-center justify-between gap-2 text-caption-1-regular text-text-tertiary' },
@@ -1672,8 +1680,8 @@ return h('div', { className: PAGE, 'data-requirements-page': '' },
                     'data-requirement-row': req.id,
                     onClick: () => setSelected(req.id),
                   },
-                    h('div', { className: 'text-body-2-medium text-text-primary' }, req.title),
-                    h('div', { className: 'flex flex-wrap items-center gap-2' },
+                    h('div', { className: C1 }, req.title),
+                    h('div', { className: C4 },
                       h(Chip, { color: 'gray', className: 'font-mono' }, req.code || '未编号'),
                       req.source === 'business' ? h(Chip, { color: 'blue', 'data-src': 'business', title: [req.requester?.name, req.requester?.dept].filter(Boolean).join(' · ') || '业务提单' }, '业务提单') : null,
                       h(Chip, { color: 'soft', 'data-req': req.status }, REQ_STATUS_LABEL[req.status] ?? req.status),

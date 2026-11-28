@@ -8,6 +8,9 @@
  * Plain ESM class-free artifact: the ModuleLoader hands us React from the page's
  * own module table, so no bundler and no second React copy are involved.
  */
+/* 高频 class 串抽成常量：这些串在本文件里重复出现，抽出来省的是每一次的重复字节。
+   命名 C1..Cn 是为了省字节；每行末尾的注释写着它原本出现几次。 */
+const C1 = 'text-caption-1-regular text-text-tertiary' // ×7
 window.__ModuleLoader__.load({
   // 注册 id 由 web/src/main.jsx 在构建时按运行环境推导（这里只是手工产物形态，值不进产物）
   id: '@marsken/dsh-studio',
@@ -48,11 +51,11 @@ window.__ModuleLoader__.load({
       const text = String(value ?? '')
       return h('div', { className: 'md-field' },
         h('div', { className: 'md-editor-bar' },
-          h('span', { className: 'text-caption-1-regular text-text-tertiary' }, '支持 Markdown：标题 / 列表 / 粗体 / 代码块 / 表格'),
+          h('span', { className: C1 }, '支持 Markdown：标题 / 列表 / 粗体 / 代码块 / 表格'),
           h(Button, { variant: 'ghost', size: 'xs', type: 'button', 'data-md-toggle': preview ? 'preview' : 'edit', onClick: () => setPreview(!preview) }, preview ? '回到编辑' : '预览渲染'),
         ),
         preview
-          ? h('div', { className: 'md-preview md-content mt-3' }, text.trim() === '' ? h('span', { className: 'text-caption-1-regular text-text-tertiary' }, '还没写内容。') : renderMarkdown(text))
+          ? h('div', { className: 'md-preview md-content mt-3' }, text.trim() === '' ? h('span', { className: C1 }, '还没写内容。') : renderMarkdown(text))
           : h(TextAreaField, { className, rows, value, onChange, placeholder, ...rest }),
       )
     }
@@ -911,11 +914,11 @@ html[data-dsh-theme="light"] [class*="rightbarCol"] { background: #fafafa !impor
       const CARD = 'flex min-w-0 flex-col gap-2 rounded-xl border border-separator-border bg-background-primary-default p-4'
       const FIELD = 'flex min-w-0 flex-col gap-1'
       const LABEL = 'text-caption-2-medium text-text-secondary'
-      const HINT = 'text-caption-1-regular text-text-tertiary'
+      const HINT = C1
       return h('div', { className: 'flex min-w-0 flex-col gap-3', 'data-market-list': '' },
         h('div', { className: 'flex flex-wrap items-center gap-3' },
           h('div', { className: 'text-body-2-semibold text-text-primary' }, data?.title ?? state.config.market.title),
-          h('span', { className: 'text-caption-1-regular text-text-tertiary' }, `${list.length} 个条目 · profile ${state.profile ?? '—'}`),
+          h('span', { className: C1 }, `${list.length} 个条目 · profile ${state.profile ?? '—'}`),
           h('div', { className: 'flex-1' }),
           h(Button, { variant: 'secondary', size: 'sm', 'data-action': 'toggle-add', onClick: () => setAdding(!adding) }, adding ? '收起' : '＋ 添加条目'),
         ),
@@ -1226,7 +1229,7 @@ html[data-dsh-theme="light"] [class*="rightbarCol"] { background: #fafafa !impor
         },
           h('div', { className: 'flex flex-col gap-1' },
             h('div', { className: 'text-title-2-semibold text-text-primary' }, (PANE_META[section] ?? ['设置'])[0]),
-            h('div', { className: 'text-caption-1-regular text-text-tertiary' }, (PANE_META[section] ?? ['', ''])[1]),
+            h('div', { className: C1 }, (PANE_META[section] ?? ['', ''])[1]),
           ),
           dirty
             ? h('div', { className: 'flex flex-wrap items-center gap-2 rounded-xl bg-status-yellow-background px-3 py-2 text-caption-1-regular text-status-yellow-text', 'data-settings-dirty-banner': '' },
@@ -1815,11 +1818,11 @@ function installKeyboardActivation() {
                   },
                     h('button', { type: 'button', role: 'menuitem', className: MENU_BLOCK, title: '先建需求，再按功能点拆卡', onClick: () => { setNewMenu(false); setTab('requirements'); setNewReq(count => count + 1) } },
                       h('span', { className: MENU_BLOCK_TITLE }, '新建需求'),
-                      h('span', { className: 'text-caption-1-regular text-text-tertiary' }, '需求 → 功能点 → 拆成卡'),
+                      h('span', { className: C1 }, '需求 → 功能点 → 拆成卡'),
                     ),
                     h('button', { type: 'button', role: 'menuitem', className: MENU_BLOCK, title: '直接在看板上建一张卡', onClick: () => { setNewMenu(false); setTab('board'); setCreating(true) } },
                       h('span', { className: MENU_BLOCK_TITLE }, '新建任务'),
-                      h('span', { className: 'text-caption-1-regular text-text-tertiary' }, '直接在看板上建一张卡'),
+                      h('span', { className: C1 }, '直接在看板上建一张卡'),
                     ),
                   )
                   : null,
@@ -1885,7 +1888,7 @@ function installKeyboardActivation() {
               h(Board, { state, initialProject: boardProject, initialIssue: boardIssue, onWip: async (status, current) => { const raw = await promptDialog(`这一列的 WIP 上限（0 = 不限，最多 50）`, { title: 'WIP 上限', defaultValue: String(current) }); if (raw === null) return; const value = Math.min(50, Math.max(0, Math.trunc(Number(String(raw).trim()) || 0))); try { await api('/columns/wip', { status, wip: value }); toast(value === 0 ? '已取消 WIP 上限' : `WIP 上限设为 ${value}`); await reload() } catch (cause) { toast(cause instanceof Error ? cause.message : String(cause), 'error') } }, onCreate: () => setCreating(true), onMove: moveTask, onOpen: setOpenId }),
             )
           : tab === 'dashboard'
-            ? h(DashboardPage, { state, onOpenTask: setOpenId, onOpenBoard: filter => { setBoardIssue(String(filter?.issue ?? '')); setBoardProject(''); setTab('board') }, onOpenCases: () => setTab('cases') })
+            ? h(DashboardPage, { state, onOpenRequirement: () => setTab('requirements'), onOpenRelease: () => setTab('releases'), onOpenTask: setOpenId, onOpenBoard: filter => { setBoardIssue(String(filter?.issue ?? '')); setBoardProject(''); setTab('board') }, onOpenCases: () => setTab('cases') })
           : tab === 'requirements'
             ? h(RequirementsPage, { state, onOpenTask: setOpenId, onChanged: reload, createSignal: newReq, focusReq })
             : tab === 'cases'
