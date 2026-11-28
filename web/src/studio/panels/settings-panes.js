@@ -12,7 +12,9 @@ import { client } from '../context.js'
 
 const PANE = 'flex min-w-0 flex-col gap-4'
 const SECTION = 'flex min-w-0 flex-col gap-4 rounded-xl border border-separator-border bg-background-primary-default p-4'
-const SECTION_TITLE = 'text-title-2-semibold text-text-primary'
+/* 区块标题以前和页面标题同为 20px —— 两级标题一样大，读者分不出层级。
+   现在与其它页的 PANEL_HEAD 同一档（13/18/500）。 */
+const SECTION_TITLE = 'text-body-2-medium text-text-primary'
 const FIELD = 'flex min-w-0 flex-col gap-1'
 const LABEL = 'text-caption-2-medium text-text-secondary'
 const HINT = 'text-caption-1-regular text-text-tertiary'
