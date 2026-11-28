@@ -32,7 +32,7 @@ const COLUMN_OWNER = 'flex-none truncate px-3 pb-2 text-caption-1-regular text-t
 const COLUMN_BODY = 'flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2'
 /* p-4：其余页面左轨在 296（页面 p-4），看板列网格以前是 292，跨页会跳 4px。 */
 const BOARD_ROW = 'flex min-h-0 flex-1 items-stretch gap-2 overflow-x-auto overflow-y-hidden p-4'
-const ISSUE_LABEL = { overdue: '逾期', stalled: '停摆', gateFailed: '准出被拦', noRequirement: '未挂需求', designPending: '设计待评审', bug: '缺陷' }
+const ISSUE_LABEL = { overdue: '逾期', stalled: '停摆', gateFailed: '准出被拦', noRequirement: '未挂需求', designPending: '设计待评审', bug: '缺陷', blocked: '阻塞' }
 const HINT = 'text-caption-1-regular text-text-tertiary'
 const LABEL_ROW = 'flex cursor-pointer items-center gap-1 text-caption-1-regular text-text-secondary'
 const LABEL_ROW_WARN = 'flex cursor-pointer items-center gap-1 text-caption-1-regular text-text-error-primary'
@@ -69,6 +69,9 @@ function Board({ state, onOpen, onMove, onWip, onCreate, initialProject = '', in
   /* 工作台/项目页点过来的「问题筛选」：逾期 / 停摆 / 准出被拦 / 未挂需求。
      这些数在别处点得动，落到这里就得是筛好的看板，否则点进去等于没点。 */
   const [issueFilter, setIssueFilter] = React.useState(initialIssue)
+  /* 这个判据必须声明在下面的 useMemo 之前：它们在渲染期就会执行，
+     放在文件后面会得到「Cannot access … before initialization」（2026-11-29 真机踩到）。 */
+  const isOpenBlocked = task => (task.blocked ?? null) !== null && String(task.status ?? "") !== "done"
   const [iterationFilter, setIterationFilter] = React.useState('')
   const [serviceFilter, setServiceFilter] = React.useState('')
   const [requirementFilter, setRequirementFilter] = React.useState('')
@@ -135,6 +138,7 @@ function Board({ state, onOpen, onMove, onWip, onCreate, initialProject = '', in
       if (issueFilter === 'noRequirement' && String(task.requirementId ?? '') !== '') continue
       if (issueFilter === 'designPending' && !(task.design !== null && task.design !== undefined && task.design.status !== 'approved')) continue
       if (issueFilter === 'bug' && task.type !== 'bug') continue
+      if (issueFilter === 'blocked' && !isOpenBlocked(task)) continue
       if (onlyNoBody && artifactsWithoutBody(task).length === 0) continue
       if (typeFilter !== '' && (task.type ?? 'requirement') !== typeFilter) continue
       if (projectFilter !== '' && task.project !== projectFilter) continue
@@ -156,7 +160,6 @@ function Board({ state, onOpen, onMove, onWip, onCreate, initialProject = '', in
   const bugCount = [...byStatus.values()].reduce((sum, list) => sum + list.filter(task => task.type === 'bug').length, 0)
   const designPending = state.tasks.filter(task => task.design !== null && task.design !== undefined && task.design.status !== 'approved').length
   /* 口径与宿主一致：未完成且挂阻塞（src/host/blocked.js）。已完成的卡留着标记不算阻塞。 */
-  const isOpenBlocked = task => (task.blocked ?? null) !== null && String(task.status ?? "") !== "done"
   const blockedCount = state.tasks.filter(isOpenBlocked).length
   const noBodyCount = state.tasks.filter(task => artifactsWithoutBody(task).length > 0).length
   const columns = state.statuses.filter(column => !hideEmpty || (byStatus.get(column.id) ?? []).length > 0)

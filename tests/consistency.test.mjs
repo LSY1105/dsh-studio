@@ -159,7 +159,7 @@ test('项目「看这些卡」带着筛选项进看板', () => {
   const client = source('client.src.js')
   const board = source('web/src/studio/board.js')
   assert.match(client, /initialProject: boardProject/)
-  assert.match(client, /onOpenBoard: project => \{ setBoardProject/)
+  assert.match(client, /onOpenBoard: \(project, issue\) => \{ setBoardProject/)
   assert.match(board, /initialProject = ''/)
 })
 

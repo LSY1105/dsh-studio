@@ -36,3 +36,13 @@ test('后端把 byCardTotal 一起下发（清单仍只回 10 条）', () => {
   const s = host()
   assert.ok(s.includes('byCard: byCard.slice(0, 10), byCardTotal: byCard.length'), '要显式给总数')
 })
+
+test('看板：过滤用到的判据必须声明在所有 useMemo 之前（TDZ）', () => {
+  const s = readFileSync(new URL('../web/src/studio/board.js', import.meta.url), 'utf8')
+  const declAt = s.indexOf('const isOpenBlocked = task =>')
+  const useAt = s.indexOf('if (onlyBlocked && !isOpenBlocked(task)) continue')
+  const issueAt = s.indexOf("if (issueFilter === 'blocked' && !isOpenBlocked(task)) continue")
+  assert.ok(declAt > 0, '要有 isOpenBlocked')
+  assert.ok(declAt < useAt, 'isOpenBlocked 必须在 onlyBlocked 过滤之前声明')
+  assert.ok(declAt < issueAt, 'isOpenBlocked 必须在 issueFilter 过滤之前声明')
+})
