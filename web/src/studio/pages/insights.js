@@ -25,7 +25,7 @@ const LABEL = 'text-caption-1-medium text-text-secondary'
    到 xl 再恢复 1 列。这是有意的，不是「数量与列数不匹配」的补丁。 */
 const KPI_GRID = 'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5 sm:[&>*:last-child]:col-span-2 xl:[&>*:last-child]:col-span-1'
 
-export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases }) {
+export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onOpenRequirement, onOpenRelease }) {
   const { h, React, api, toast } = client()
   const [data, setData] = React.useState(null)
   const [regression, setRegression] = React.useState(null)
@@ -101,9 +101,13 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases }) {
     hint: `${item.statusLabel}${item.dueAt > 0 ? ` · 截止 ${fmtDate(item.dueAt)}` : ''}${item.sla?.state === 'overdue' ? ' · 缺陷超时' : ''}`,
     action: h(Button, { variant: 'ghost', size: 'sm', onClick: () => onOpenTask(item.id) }, '打开'),
   })
-  const flowCell = (label, value) => h('div', { className: 'flex min-w-0 flex-col gap-1' },
-    h('div', { className: LABEL }, label),
-    h('div', { className: 'text-title-2-semibold text-text-primary tabular-nums' }, String(value ?? 0)))
+  /* 标着「需要人动手的地方」的那排，两个卡住的数字以前不可点 —— 现在能点开对应详情。 */
+  const flowCell = (label, value, onOpen) => {
+    const body = [h('div', { className: LABEL }, label),
+      h('div', { className: 'text-title-2-semibold text-text-primary tabular-nums' }, String(value ?? 0))]
+    if (typeof onOpen !== 'function' || Number(value) === 0) return h('div', { className: 'flex min-w-0 flex-col gap-1' }, body)
+    return h('button', { className: 'flex min-w-0 flex-col gap-1 text-left', 'data-flow-link': label, onClick: onOpen }, body)
+  }
   /* 没有内容的区块收成一行：一块 150px 的空面板 × 六七块，首屏全在说「没有」。
      有内容时仍然是完整面板（表格行要空间）。（unslop：首屏每一块都要讲一件事，不拿空白占版面） */
   /* 每类清单后端只给 6 条（首屏放得下），但总数一起下发：
@@ -170,8 +174,8 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases }) {
         flowCell('待验收', flow.accept),
         flowCell('今天完成', flow.doneToday),
         flowCell('近 7 天完成', flow.doneWeek),
-        flowCell('需求卡住', risks.requirementBlocked),
-        flowCell('版本卡住', risks.releaseBlocked),
+        flowCell('需求卡住', risks.requirementBlocked, typeof onOpenRequirement === 'function' && risks.requirementBlocked > 0 ? () => onOpenRequirement() : undefined),
+        flowCell('版本卡住', risks.releaseBlocked, typeof onOpenRelease === 'function' && risks.releaseBlocked > 0 ? () => onOpenRelease() : undefined),
         h('div', { className: 'flex min-w-0 flex-col justify-end' },
           h(Button, { variant: 'ghost', size: 'sm', onClick: () => onOpenBoard() }, '去看板')),
       ),

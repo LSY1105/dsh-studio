@@ -1,3 +1,6 @@
+/* 高频 class 串抽成常量：这些串在本文件里重复出现，抽出来省的是每一次的重复字节。
+   命名 C1..Cn 是为了省字节；每行末尾的注释写着它原本出现几次。 */
+const C1 = 'flex min-w-0 flex-col gap-1' // ×8
 /* Settings panels lifted out of client.src.js; shared handles come from the studio context.
  *
  * 面板内部已经全部换成 BoardUI（Tailwind v4 token + 4px 档位），不再用手写类：
@@ -100,7 +103,7 @@ export function AccessPanel({ state, config, onChanged }) {
     h('div', { className: 'grid min-w-0 gap-4 xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)]' },
     h('div', { className: SECTION, 'data-section': 'members' },
       h('div', { className: SECTION_HEAD },
-        h('div', { className: 'flex min-w-0 flex-col gap-1' },
+        h('div', { className: C1 },
           h('div', { className: SECTION_TITLE }, '成员权限'),
           h('div', { className: DESC }, access.enabled === true
             ? '已启用：写操作要认人，删除/配置/发布要管理员。'
@@ -171,7 +174,7 @@ export function AccessPanel({ state, config, onChanged }) {
     ),
     h('div', { className: SECTION, 'data-section': 'audit' },
       h('div', { className: SECTION_HEAD },
-        h('div', { className: 'flex min-w-0 flex-col gap-1' },
+        h('div', { className: C1 },
           h('div', { className: SECTION_TITLE }, '审计日志'),
           h('div', { className: DESC }, `显示 ${rows.length} / 命中 ${matched.length} / 共 ${audit.length} 条`),
         ),
@@ -465,7 +468,7 @@ export function ColumnsPanel({ state, onChanged }) {
       h('div', { className: SECTION_TITLE }, '缺陷 SLA 与默认验收清单'),
       h('div', { className: DESC }, 'SLA = 缺陷应修时限（小时），超时在工作台与卡面标红；默认验收清单是新建开发卡时自动带的条目，一行一条（≤12）。'),
       h('div', { className: ROW },
-        ['p0', 'p1', 'p2', 'p3'].map(level => h('div', { key: level, className: 'flex min-w-0 flex-col gap-1', style: { flex: '0 1 120px' } },
+        ['p0', 'p1', 'p2', 'p3'].map(level => h('div', { key: level, className: C1, style: { flex: '0 1 120px' } },
           h('label', { className: 'text-caption-2-medium text-text-secondary' }, `${level.toUpperCase()} 小时内修完`),
           h(TextField, {
             'aria-label': `${level.toUpperCase()} 缺陷时限（小时）`,
@@ -477,7 +480,7 @@ export function ColumnsPanel({ state, onChanged }) {
         h(Button, { variant: 'primary', size: 'sm', disabled: busy, onClick: () => void saveSla() }, '保存 SLA'),
       ),
       slaNote === null ? null : h('div', { className: OK, role: 'status', 'data-sla-note': '' }, slaNote),
-      h('div', { className: 'flex min-w-0 flex-col gap-1' },
+      h('div', { className: C1 },
         h('label', { className: 'text-caption-2-medium text-text-secondary' }, '开发卡的默认验收清单'),
         h(TextAreaField, {
           rows: 3,
@@ -494,7 +497,7 @@ export function ColumnsPanel({ state, onChanged }) {
     ),
     notice !== null ? h('div', { className: OK, role: 'status', 'data-column-notice': '1' }, notice) : null,
     h('div', { className: SECTION, 'data-section': 'column-owners' },      h('div', { className: SECTION_HEAD },
-        h('div', { className: 'flex min-w-0 flex-col gap-1' },
+        h('div', { className: C1 },
           h('div', { className: SECTION_TITLE }, '每一列由谁负责'),
           h('div', { className: DESC }, '推荐挂「角色位」：派单时按业务领域自动挑专家（如支付产品经理）；也可指定专家或专家团。一列可挂多人（候选池），都不挂就停在原地等认领。'),
         ),
@@ -612,7 +615,7 @@ export function StoragePanel({ state, onChanged }) {
     ),
     h('div', { className: SECTION, 'data-section': 'snapshots' },
       h('div', { className: SECTION_HEAD },
-        h('div', { className: 'flex min-w-0 flex-col gap-1' },
+        h('div', { className: C1 },
           h('div', { className: SECTION_TITLE }, '快照'),
           h('div', { className: DESC }, '回滚前会把当前这一版先另存一份，不会丢东西'),
         ),
@@ -746,7 +749,7 @@ export function HealthPanel({ state, config, onChanged }) {
   return h('div', { className: PANE, 'data-panel': 'governance-health' },
     h('div', { className: SECTION, 'data-section': 'dispatch' },
       h('div', { className: SECTION_HEAD },
-        h('div', { className: 'flex min-w-0 flex-col gap-1' },
+        h('div', { className: C1 },
           h('div', { className: SECTION_TITLE }, '派单运行状态'),
           h('div', { className: DESC }, '卡进入自动列后，派单、空闲、失败都记在这里'),
         ),
@@ -794,7 +797,7 @@ export function HealthPanel({ state, config, onChanged }) {
     ),
     h('div', { className: SECTION, 'data-section': 'integrations' },
       h('div', { className: SECTION_HEAD },
-        h('div', { className: 'flex min-w-0 flex-col gap-1' },
+        h('div', { className: C1 },
           h('div', { className: SECTION_TITLE }, '集成状态'),
           h('div', { className: DESC }, '哪条通道在掉、什么时候掉的、还能不能补一次'),
         ),

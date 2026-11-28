@@ -9,6 +9,10 @@
  * 最外层容器是纯 Tailwind（设置页外壳已迁 BoardUI），不再借旧的 panel 类过渡。
  * 免得分区卡片外面再套一层卡片边框。
  */
+/* 高频 class 串抽成常量：这些串在本文件里重复出现，抽出来省的是每一次的重复字节。
+   命名 C1..Cn 是为了省字节；每行末尾的注释写着它原本出现几次。 */
+const C1 = 'flex min-w-0 flex-wrap items-start gap-2' // ×4
+const C2 = 'flex min-w-0 flex-col gap-1' // ×5
 
 import { PROJECT_STATUS_LABEL, ITERATION_STATUS_LABEL } from '../labels.js'
 import { fromDateInput } from '../roster.js'
@@ -22,7 +26,7 @@ const SECTION = 'flex min-w-0 flex-col gap-3 rounded-xl border border-separator-
 const SECTION_HEAD = 'flex flex-wrap items-start justify-between gap-3'
 const SECTION_TITLE = 'text-title-2-semibold text-text-primary'
 const DESC = 'text-caption-1-regular text-text-tertiary'
-const FIELD = 'flex min-w-0 flex-col gap-1'
+const FIELD = C2
 const LABEL = 'text-caption-1-medium text-text-secondary'
 const HINT = 'text-caption-1-regular text-text-tertiary'
 const ERR = 'text-caption-1-regular text-text-error-primary'
@@ -39,7 +43,7 @@ const DIVIDER = 'flex min-w-0 flex-col gap-2 border-t border-separator-border pt
 function listSection({ h, title, hint, addLabel, onAdd, rows, empty, hook, extra }) {
   return h('div', { className: SECTION, 'data-section': hook },
     h('div', { className: SECTION_HEAD },
-      h('div', { className: 'flex min-w-0 flex-col gap-1' },
+      h('div', { className: C2 },
         h('div', { className: SECTION_TITLE }, title),
         hint === undefined || hint === null ? null : h('div', { className: DESC }, hint),
       ),
@@ -174,7 +178,7 @@ export function LdapPanel({ config, onChanged }) {
   return h('div', { className: PANE, 'data-panel': 'platform-ldap' },
     h('div', { className: SECTION, 'data-section': 'ldap' },
       h('div', { className: SECTION_HEAD },
-        h('div', { className: 'flex min-w-0 flex-col gap-1' },
+        h('div', { className: C2 },
           h('div', { className: SECTION_TITLE }, '统一登录（LDAP）'),
           h('div', { className: DESC }, ldap.bindPasswordSet === true ? '服务账号密码已保存' : '服务账号密码还没保存'),
         ),
@@ -190,7 +194,7 @@ export function LdapPanel({ config, onChanged }) {
         checked: draft.requireLogin,
         onChange: event => patch({ requireLogin: event.target.checked }),
       }, '必须登录才能用（不勾也可以先配好再打开）'),
-      h('div', { className: 'flex min-w-0 flex-wrap items-start gap-2' },
+      h('div', { className: C1 },
         h('div', { className: FIELD, style: { flex: 2 } },
           h('div', { className: LABEL }, '服务器地址'),
           h(TextField, { value: draft.url, placeholder: 'ldap://host:389', onChange: event => patch({ url: event.target.value }) }),
@@ -200,7 +204,7 @@ export function LdapPanel({ config, onChanged }) {
           h(TextField, { value: draft.timeoutMs, onChange: event => patch({ timeoutMs: event.target.value }) }),
         ),
       ),
-      h('div', { className: 'flex min-w-0 flex-wrap items-start gap-2' },
+      h('div', { className: C1 },
         h('div', { className: FIELD, style: { flex: 1 } },
           h('div', { className: LABEL }, 'BASE DN'),
           h(TextField, { value: draft.baseDN, placeholder: 'DC=LYF,DC=COM', onChange: event => patch({ baseDN: event.target.value }) }),
@@ -210,7 +214,7 @@ export function LdapPanel({ config, onChanged }) {
           h(TextField, { value: draft.bindDN, placeholder: 'cn=root', onChange: event => patch({ bindDN: event.target.value }) }),
         ),
       ),
-      h('div', { className: 'flex min-w-0 flex-wrap items-start gap-2' },
+      h('div', { className: C1 },
         h('div', { className: FIELD, style: { flex: 1 } },
           h('div', { className: LABEL }, ldap.bindPasswordSet === true ? '服务账号密码（留空 = 不改）' : '服务账号密码'),
           h(TextField, {
@@ -231,7 +235,7 @@ export function LdapPanel({ config, onChanged }) {
           h(TextField, { value: draft.userFilter, onChange: event => patch({ userFilter: event.target.value }) }),
         ),
       ),
-      h('div', { className: 'flex min-w-0 flex-wrap items-start gap-2' },
+      h('div', { className: C1 },
         h('div', { className: FIELD, style: { flex: 1 } },
           h('div', { className: LABEL }, '显示名属性'),
           h(TextField, { value: draft.nameAttr, onChange: event => patch({ nameAttr: event.target.value }) }),
@@ -249,7 +253,7 @@ export function LdapPanel({ config, onChanged }) {
         h(Button, { variant: 'secondary', size: 'sm', disabled: testing, onClick: () => void test() }, testing ? '测试中…' : '测试连接'),
         h(Button, { variant: 'primary', size: 'sm', disabled: busy, onClick: () => void save() }, busy ? '保存中…' : '保存'),
       ),
-      steps.length === 0 ? null : h('div', { className: 'flex min-w-0 flex-col gap-1' },
+      steps.length === 0 ? null : h('div', { className: C2 },
         steps.map((step, index) => h('div', { key: `ldap-step-${index}`, className: step.ok === true ? OK : ERR, 'data-ok': step.ok === true ? '1' : '0' },
           `${step.ok === true ? '成功' : '失败'} · ${step.name}：${step.message}${step.ms > 0 ? `（${step.ms}ms）` : ''}`)),
       ),
@@ -638,7 +642,7 @@ export function BusinessPanel({ config, onChanged }) {
     ),
     draft === null || draft.id === '' ? null : h('div', { className: SECTION, 'data-section': 'project-iterations' },
       h('div', { className: SECTION_HEAD },
-        h('div', { className: 'flex min-w-0 flex-col gap-1' },
+        h('div', { className: C2 },
           h('div', { className: SECTION_TITLE }, '迭代'),
           h('div', { className: DESC }, '迭代用来按时间切需求，看板可按迭代筛选'),
         ),

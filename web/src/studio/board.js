@@ -32,7 +32,7 @@ const COLUMN_OWNER = 'flex-none truncate px-3 pb-2 text-caption-1-regular text-t
 const COLUMN_BODY = 'flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2'
 /* p-4：其余页面左轨在 296（页面 p-4），看板列网格以前是 292，跨页会跳 4px。 */
 const BOARD_ROW = 'flex min-h-0 flex-1 items-stretch gap-2 overflow-x-auto overflow-y-hidden p-4'
-const ISSUE_LABEL = { overdue: '逾期', stalled: '停摆', gateFailed: '准出被拦', noRequirement: '未挂需求' }
+const ISSUE_LABEL = { overdue: '逾期', stalled: '停摆', gateFailed: '准出被拦', noRequirement: '未挂需求', designPending: '设计待评审', bug: '缺陷' }
 const HINT = 'text-caption-1-regular text-text-tertiary'
 const LABEL_ROW = 'flex cursor-pointer items-center gap-1 text-caption-1-regular text-text-secondary'
 const LABEL_ROW_WARN = 'flex cursor-pointer items-center gap-1 text-caption-1-regular text-text-error-primary'
@@ -133,6 +133,8 @@ function Board({ state, onOpen, onMove, onWip, onCreate, initialProject = '', in
       if (issueFilter === 'stalled' && task.stalled !== true) continue
       if (issueFilter === 'gateFailed' && !(task.gate?.ready === false && task.status !== 'done')) continue
       if (issueFilter === 'noRequirement' && String(task.requirementId ?? '') !== '') continue
+      if (issueFilter === 'designPending' && !(task.design !== null && task.design !== undefined && task.design.status !== 'approved')) continue
+      if (issueFilter === 'bug' && task.type !== 'bug') continue
       if (onlyNoBody && artifactsWithoutBody(task).length === 0) continue
       if (typeFilter !== '' && (task.type ?? 'requirement') !== typeFilter) continue
       if (projectFilter !== '' && task.project !== projectFilter) continue
@@ -287,7 +289,10 @@ function Board({ state, onOpen, onMove, onWip, onCreate, initialProject = '', in
         }, '清除筛选')
         : null,
       h('span', { className: STAT, 'data-board-stat': '' },
-        `${ISSUE_LABEL[issueFilter] ? ISSUE_LABEL[issueFilter] + ' · ' : ''}${total} 张卡 · ${designPending > 0 ? `${designPending} 个设计待评审 · ` : ''}${bugCount > 0 ? `${bugCount} 个缺陷` : `${columns.length} 列`}`),
+        `${ISSUE_LABEL[issueFilter] ? ISSUE_LABEL[issueFilter] + ' · ' : ''}${total} 张卡 · `),
+      /* 这两个数是最该点得动的筛选，以前是纯文本。 */
+      designPending > 0 ? h('button', { className: STAT + ' hover:underline', 'data-board-stat-link': 'designPending', onClick: () => setIssueFilter('designPending') }, `${designPending} 个设计待评审`) : null,
+      bugCount > 0 ? h('button', { className: STAT + ' hover:underline', 'data-board-stat-link': 'bug', onClick: () => setIssueFilter('bug') }, `${bugCount} 个缺陷`) : h('span', { className: STAT }, `${columns.length} 列`),
     ),
     h('div', { className: 'relative flex min-h-0 min-w-0 flex-1' },
     h('div', {

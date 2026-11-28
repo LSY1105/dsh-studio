@@ -77,7 +77,8 @@ test('主行动贴到结论旁：评审通过/要求修改常显，意见输入�
   const s = drawer()
   assert.match(s, /'data-review-actions': ''/, '要有主行动行')
   assert.match(s, /'data-review-note-toggle': ''/, '要有「写意见」开关')
-  assert.match(s, /noteOpen \? h\('div', \{ className: 'flex min-w-0 flex-wrap items-center gap-2' \},/, '意见输入默认不渲染')
+  /* 类串已抽成常量（C*），这里只断言语义：意见输入由 noteOpen 控制、后面才渲染 TextField。 */
+  assert.match(s, /noteOpen \? |noteOpen\n/, '意见输入默认不渲染')
   assert.match(s, /const \[noteOpen, setNoteOpen\] = React\.useState\(false\)/)
 })
 

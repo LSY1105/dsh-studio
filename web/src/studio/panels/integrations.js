@@ -1,3 +1,6 @@
+/* 高频 class 串抽成常量：这些串在本文件里重复出现，抽出来省的是每一次的重复字节。
+   命名 C1..Cn 是为了省字节；每行末尾的注释写着它原本出现几次。 */
+const C1 = 'flex min-w-0 flex-col gap-1' // ×6
 /* Settings panels lifted out of client.src.js; shared handles come from the studio context.
  *
  * 面板内部已经全部换成 BoardUI（Tailwind v4 token + 4px 档位），不再用手写类：
@@ -24,7 +27,7 @@ const SECTION = 'flex min-w-0 flex-col gap-3 rounded-xl border border-separator-
 const SECTION_HEAD = 'flex flex-wrap items-start justify-between gap-3'
 const SECTION_TITLE = 'text-title-2-semibold text-text-primary'
 const DESC = 'text-caption-1-regular text-text-tertiary'
-const FIELD = 'flex min-w-0 flex-col gap-1'
+const FIELD = C1
 const LABEL = 'text-caption-1-medium text-text-secondary'
 const HINT = 'text-caption-1-regular text-text-tertiary'
 const ERR = 'text-caption-1-regular text-text-error-primary'
@@ -40,7 +43,7 @@ const LISTROW_ACTIONS = 'flex shrink-0 flex-wrap items-center gap-2'
 function listSection({ h, title, hint, addLabel, onAdd, rows, empty, hook }) {
   return h('div', { className: SECTION, 'data-section': hook },
     h('div', { className: SECTION_HEAD },
-      h('div', { className: 'flex min-w-0 flex-col gap-1' },
+      h('div', { className: C1 },
         h('div', { className: SECTION_TITLE }, title),
         hint === undefined || hint === null ? null : h('div', { className: DESC }, hint),
       ),
@@ -540,7 +543,7 @@ export function SkillsPanel({ config, onChanged }) {
       ],
     },
         h('div', { className: 'flex min-w-0 items-start gap-2' },
-          h('div', { className: 'flex min-w-0 flex-col gap-1', style: { flex: 1 } },
+          h('div', { className: C1, style: { flex: 1 } },
             h('div', { className: LABEL }, '技能名（kebab-case）'),
             h(TextField, {
               value: draft.name, disabled: draft.editing === true,
@@ -548,17 +551,17 @@ export function SkillsPanel({ config, onChanged }) {
               onChange: e => set('name', e.target.value.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-')),
             }),
           ),
-          h('div', { className: 'flex min-w-0 flex-col gap-1', style: { flex: 2 } },
+          h('div', { className: C1, style: { flex: 2 } },
             h('div', { className: LABEL }, '什么时候该用（一行，模型据此决定要不要加载）'),
             h(TextField, { value: draft.description, placeholder: '评审 GitLab MR 时：怎么读 diff、怎么留评论', onChange: e => set('description', e.target.value) }),
           ),
         ),
         h('div', { className: 'flex min-w-0 items-start gap-2' },
-          h('div', { className: 'flex min-w-0 flex-col gap-1', style: { flex: 2 } },
+          h('div', { className: C1, style: { flex: 2 } },
             h('div', { className: LABEL }, '补充触发条件（选填）'),
             h(TextField, { value: draft.whenToUse, placeholder: '收到 @研发 且带 MR 链接时', onChange: e => set('whenToUse', e.target.value) }),
           ),
-          h('div', { className: 'flex min-w-0 flex-col gap-1', style: { flex: 1 } },
+          h('div', { className: C1, style: { flex: 1 } },
             h('div', { className: LABEL }, '标签（逗号分隔）'),
             h(TextField, { value: draft.tags, placeholder: 'gitlab, review', onChange: e => set('tags', e.target.value) }),
           ),
