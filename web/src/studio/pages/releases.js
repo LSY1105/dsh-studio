@@ -21,10 +21,12 @@ const LISTROW_MAIN = 'flex min-w-0 flex-1 flex-col gap-1'
 const STATBOX = 'flex min-w-0 flex-col gap-1 rounded-lg border border-separator-border bg-background-primary-default px-3 py-2'
 const STATVALUE = 'text-title-2-semibold text-text-primary tabular-nums'
 
-export function ReleasesPage({ state, onOpenTask }) {
+export function ReleasesPage({ focusRelease, state, onOpenTask }) {
   const { h, React, api, toast, confirmDialog, promptDialog, tipOf, TextField, CheckField, MdField, currentUser } = client()
   const [items, setItems] = React.useState([])
   const [selected, setSelected] = React.useState(null)
+  /* 命令面板（⌘K）搜到某个版本时要**定位**那一条，而不只是切页签。 */
+  React.useEffect(() => { if (focusRelease && focusRelease.id) setSelected(focusRelease.id) }, [focusRelease])
   const [detail, setDetail] = React.useState(null)
   const [form, setForm] = React.useState(null)
   const [notes, setNotes] = React.useState('')

@@ -19,7 +19,7 @@ const STAT_VALUE = 'text-title-2-semibold text-text-primary tabular-nums'
 const HINT = 'text-caption-1-regular text-text-tertiary'
 
 export function createProjectsPage({ h, React, api }) {
-  return function ProjectsOverview({ state, onOpenBoard, onOpenSettings, onOpenTask }) {
+  return function ProjectsOverview({ state, onOpenBoard, onOpenSettings, onOpenTask, focusProject }) {
     const [metrics, setMetrics] = React.useState(null)
     const [error, setError] = React.useState(null)
     React.useEffect(() => {
@@ -50,7 +50,9 @@ export function createProjectsPage({ h, React, api }) {
       return h('button', { className: 'flex flex-col gap-1 text-left', 'data-project-stat': issue, onClick: () => onOpenBoard(project, issue) }, body)
     }
 
-    const card = (title, subtitle, data, key, iterationNode) => h('div', { className: SURFACE, key, 'data-project-card': '' },
+    /* 命令面板搜到某个项目时定位那一条：给命中的卡加一圈，免得只切了页签找不到在哪。 */
+    const focusedKey = focusProject && focusProject.id ? String(focusProject.id) : ''
+    const card = (title, subtitle, data, key, iterationNode) => h('div', { className: String(key) === focusedKey ? SURFACE + ' ring-2 ring-border-focus-ring' : SURFACE, key, 'data-project-card': String(key) },
       h('div', { className: 'flex items-start justify-between gap-3' },
         h('div', { className: 'flex min-w-0 flex-col gap-1' },
           h('div', { className: 'truncate text-body-2-medium text-text-primary', title }, title),

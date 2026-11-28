@@ -1616,6 +1616,9 @@ function installKeyboardActivation() {
       const [paletteAction, setPaletteAction] = React.useState(null)
       const [paletteSeq, setPaletteSeq] = React.useState(0)
       const [focusReq, setFocusReq] = React.useState(null)
+      /* ⌘K 搜到版本 / 项目时也要**定位那一条**，不能只切页签。 */
+      const [focusRelease, setFocusRelease] = React.useState(null)
+      const [focusProject, setFocusProject] = React.useState(null)
       React.useEffect(() => {
         const onKey = event => {
           const word = String(event.key).toLowerCase()
@@ -1894,9 +1897,9 @@ function installKeyboardActivation() {
             : tab === 'cases'
               ? h(CasesPage, { state, onOpenTask: setOpenId, onOpenBoard: () => setTab('board') })
             : tab === 'releases'
-              ? h(ReleasesPage, { state, onOpenTask: setOpenId })
+              ? h(ReleasesPage, { state, focusRelease, onOpenTask: setOpenId })
             : tab === 'projects'
-              ? h(ProjectsOverview, { state, onOpenTask: setOpenId, onOpenBoard: (project, issue) => { setBoardProject(String(project ?? '')); setBoardIssue(String(issue ?? '')); setTab('board') }, onOpenSettings: () => { setSettingsSection('projects'); setTab('settings') } })
+              ? h(ProjectsOverview, { state, focusProject, onOpenTask: setOpenId, onOpenBoard: (project, issue) => { setBoardProject(String(project ?? '')); setBoardIssue(String(issue ?? '')); setTab('board') }, onOpenSettings: () => { setSettingsSection('projects'); setTab('settings') } })
               : tab === 'analytics'
                 ? h(AnalyticsPage, { state, onOpenTask: setOpenId, onFixPrices: models => { setCostSuggest(Array.isArray(models) ? models : []); setSettingsSection('costs'); setTab('settings') } })
               : tab === 'market'
@@ -1912,10 +1915,10 @@ function installKeyboardActivation() {
                 if (item.kind === 'run') { void applyPaletteAction(item); return }
                 if (item.kind === 'task') { setOpenId(item.id); return }
                 if (item.kind === 'requirement') { setTab('requirements'); setFocusReq({ id: item.id, at: Date.now() }); return }
-                if (item.kind === 'release') { setTab('releases'); return }
+                if (item.kind === 'release') { setTab('releases'); setFocusRelease({ id: item.id, at: Date.now() }); return }
                 if (item.kind === 'expert') { setTab('settings'); setSettingsSection('experts'); return }
                 if (item.kind === 'team') { setTab('settings'); setSettingsSection('teams'); return }
-                if (item.kind === 'project') { setTab('projects'); return }
+                if (item.kind === 'project') { setTab('projects'); setFocusProject({ id: item.id, at: Date.now() }); return }
                 if (item.kind === 'skill') { setTab('settings'); setSettingsSection('skills'); return }
                 if (item.kind !== 'action') return
                 if (item.id === 'new-requirement') { setTab('requirements'); setNewReq(n => n + 1); return }
