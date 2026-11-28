@@ -42,10 +42,13 @@ export function createProjectsPage({ h, React, api }) {
       return h('div', { className: 'p-6 text-body-2-regular text-text-secondary', 'data-projects-loading': '' }, '正在统计…')
     }
 
-    const stat = (value, label, warn) => h('div', { className: 'flex flex-col gap-1' },
-      h('span', { className: warn === true ? `${STAT_VALUE} text-text-error-primary` : STAT_VALUE }, value),
-      h('span', { className: STAT_LABEL }, label),
-    )
+    /* issue 给了就把这个数字变成入口：点一下落到这个项目里筛好的那些卡。 */
+    const stat = (value, label, warn, issue, project) => {
+      const body = [h('span', { className: warn === true ? `${STAT_VALUE} text-text-error-primary` : STAT_VALUE }, value),
+        h('span', { className: STAT_LABEL }, label)]
+      if (issue === undefined || typeof onOpenBoard !== 'function') return h('div', { className: 'flex flex-col gap-1' }, body)
+      return h('button', { className: 'flex flex-col gap-1 text-left', 'data-project-stat': issue, onClick: () => onOpenBoard(project, issue) }, body)
+    }
 
     const card = (title, subtitle, data, key, iterationNode) => h('div', { className: SURFACE, key, 'data-project-card': '' },
       h('div', { className: 'flex items-start justify-between gap-3' },
@@ -57,8 +60,8 @@ export function createProjectsPage({ h, React, api }) {
       ),
       h('div', { className: 'grid grid-cols-3 gap-3' },
         stat(data.inProgress ?? 0, '进行中'),
-        stat(data.blocked ?? 0, '阻塞', Number(data.blocked) > 0),
-        stat(data.overdue ?? 0, '逾期', Number(data.overdue) > 0),
+        stat(data.blocked ?? 0, '阻塞', Number(data.blocked) > 0, 'blocked', key),
+        stat(data.overdue ?? 0, '逾期', Number(data.overdue) > 0, 'overdue', key),
         stat(data.done ?? 0, '已完成'),
         stat(`${data.checklistRate ?? 0}%`, '清单完成'),
         stat(data.artifacts ?? 0, '交付物'),

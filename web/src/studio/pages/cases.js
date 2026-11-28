@@ -225,7 +225,15 @@ export function CasesPage({ state, onOpenTask, onOpenBoard }) {
       h('div', { className: PANEL_HEAD },
         h('span', null, '用例总览'),
         h('span', { className: HINT }, '全公司的用例按卡片汇总：点一行跳回那张卡；用例本身仍在卡片的「测试」里维护'),
-        h(Chip, { color: 'gray', className: 'ms-auto' }, `${list.length} 条 · 通过 ${counts.pass} · 不通过 ${counts.fail}${counts.skip > 0 ? ` · 跳过 ${counts.skip}` : ''}${counts.rest > 0 ? ` · 没跑 ${counts.rest}` : ''}`),
+        h('span', { className: 'ms-auto flex items-center gap-2' },
+          h('span', { className: HINT }, `${list.length} 条 · 通过 ${counts.pass}${counts.skip > 0 ? ` · 跳过 ${counts.skip}` : ''}${counts.rest > 0 ? ` · 没跑 ${counts.rest}` : ''}`),
+          /* 「不通过 N」是这页最该点得动的数字：点一下就把结果筛成失败。 */
+          h('button', {
+            className: 'rounded-md border border-separator-border px-2 py-0.5 text-caption-1-medium text-text-primary hover:bg-background-primary-hover',
+            'data-cases-fail-link': String(counts.fail),
+            onClick: () => setResult(result === 'fail' ? '__all__' : 'fail'),
+          }, `不通过 ${counts.fail}`),
+        ),
         h(Button, { variant: 'ghost', size: 'sm', onClick: () => void refresh() }, '刷新'),
       ),
       h('div', { className: PANEL_BODY },

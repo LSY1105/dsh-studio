@@ -1896,7 +1896,7 @@ function installKeyboardActivation() {
             : tab === 'releases'
               ? h(ReleasesPage, { state, onOpenTask: setOpenId })
             : tab === 'projects'
-              ? h(ProjectsOverview, { state, onOpenTask: setOpenId, onOpenBoard: project => { setBoardProject(String(project ?? '')); setBoardIssue(''); setTab('board') }, onOpenSettings: () => { setSettingsSection('projects'); setTab('settings') } })
+              ? h(ProjectsOverview, { state, onOpenTask: setOpenId, onOpenBoard: (project, issue) => { setBoardProject(String(project ?? '')); setBoardIssue(String(issue ?? '')); setTab('board') }, onOpenSettings: () => { setSettingsSection('projects'); setTab('settings') } })
               : tab === 'analytics'
                 ? h(AnalyticsPage, { state, onOpenTask: setOpenId, onFixPrices: models => { setCostSuggest(Array.isArray(models) ? models : []); setSettingsSection('costs'); setTab('settings') } })
               : tab === 'market'
