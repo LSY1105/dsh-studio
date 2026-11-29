@@ -18,13 +18,17 @@ test('浏览器端注册 id 必须从自己的 script 地址推导，且能处�
   }
 })
 
-test('vite 入口：id 走 resolveModuleId()，兜底用编译期包名常量', () => {
+test('loader shim：id 由 wrap-client 生成，兜底用包名', () => {
+  /* 2026-11-30：产物改成「CJS + React external」，模块 id 的解析跟着搬进生成的 loader shim。 */
+  const wrap = read('web/scripts/wrap-client.mjs')
+  assert.match(wrap, /function studioModuleId\(\)/, 'wrap-client 要生成 id 解析函数')
+  assert.match(wrap, /__DSH_BOOT__/, '权威来源是宿主写进页面的 __DSH_BOOT__.entries')
+  /* wrap-client 里这段在模板字符串里，源码是 /^\\?+/（双反斜杠）。 */
+  assert.match(wrap, /replace\(\/\^\\\\\?\+/, '解析要吃掉 ?? 多入口前缀')
+  assert.match(wrap, /package\.json/, '兜底包名必须从 package.json 读，不能写死')
+  assert.match(wrap, /__ModuleLoader__\.load\(/, '最终要包成宿主的 load({ id, factory }) 形状')
   const main = read('web/src/main.jsx')
-  assert.match(main, /id:\s*resolveModuleId\(\)/, 'main.jsx 应该写 id: resolveModuleId()')
-  assert.match(main, /__STUDIO_PKG_NAME__/, '兜底要用编译期包名常量')
-  assert.match(main, /replace\(\/\^\\\?\+/, '解析要吃掉 ?? 多入口前缀')
-  const config = read('web/vite.config.mjs')
-  assert.match(config, /__STUDIO_PKG_NAME__:\s*JSON\.stringify\(/, 'vite.config 应该定义 __STUDIO_PKG_NAME__')
+  assert.match(main, /export default function build\(require\)/, '入口导出 build(require)，依赖从宿主模块表取')
 })
 
 test('镜像 workflow 只改 package.json 与 patch 的名字（产物里的注册名是运行时推导的，不该再字符串替换）', () => {

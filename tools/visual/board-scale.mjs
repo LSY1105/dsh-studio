@@ -95,11 +95,26 @@ const pageHtml = `<!doctype html><html><head><meta charset="utf-8"><title>board 
 <script>window.__ModuleLoader__ = { load(entry) {
   window.__STUDIO_PLUGIN__ = entry.factory(function (name) {
     if (name === 'react') return window.React
+  if (name === 'react/jsx-runtime') return window.__fakeJsxRuntime
+  if (name === 'react-dom') return window.ReactDOM
+  if (name === 'react-dom/client') return { createRoot: window.ReactDOM.createRoot, hydrateRoot: window.ReactDOM.hydrateRoot }
     throw new Error('harness: no module ' + name)
   })
 } }</script>
 <script src="/react.js"></script>
 <script src="/react-dom.js"></script>
+<script>
+  window.__fakeJsxRuntime = (function (React) {
+    var jsx = function (type, props, key) {
+      var copy = {}
+      var children
+      if (props) { for (var k in props) { if (k === "children") children = props[k]; else copy[k] = props[k] } }
+      if (key !== undefined && key !== null) copy.key = key
+      return React.createElement(type, copy, children)
+    }
+    return { Fragment: React.Fragment, jsx: jsx, jsxs: jsx, jsxDEV: jsx }
+  })(window.React)
+</script>
 <script src="/client.js"></script>
 <script>
 (function () {

@@ -1105,6 +1105,24 @@ panel-probe ⑦ 用真卡断言「树里的行数 > 文件数（说明目录分�
 所以「超了就分片加载」这条路不存在；真正的出路只有「拆成第二个插件包」或「减重」。
 实测 1522 kB，硬顶随之抬到 **1560 kB**（`web/scripts/guard.mjs`）。
 
+### 2026-11-30（晚）：React / ReactDOM 改从宿主模块表取
+
+按上面的归因，最大一笔是「把宿主已有的 React 打进产物」。已落地：
+
+- 产物格式从 IIFE 改成 **CJS**，`react` / `react/jsx-runtime` / `react-dom` / `react-dom/client`
+  声明为 external（宿主模块表里都有，`dsh` 的 web boot 里有这张表：`react`、`react/jsx-runtime`、
+  `react-dom`、`react-dom/client`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual` 等）；
+- 新增 `web/scripts/wrap-client.mjs`：把 CJS 产物包成 `window.__ModuleLoader__.load({ id, factory })`，
+  factory 的 `require` 就是宿主那张表；模块 id 的解析也跟着搬到这里（`__DSH_BOOT__.entries` → script 地址 → 包名）；
+- 构建链变成：`make-legacy → guard --pre → vite build → wrap-client → sync-client → guard --post`；
+- **结果：1,525,041 B → 1,383,951 B（省 141 kB）**，gzip 443 kB → 396 kB；
+- 探针的**假宿主**必须给出同样的模块表（`react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`），
+  9 支探针都补了；缺一个面板就整块挂不上。
+
+> 注意：假宿主挂的是 React **开发版**，它会把 key 之类的告警打到 `console.error`。这些开发版告警
+> 现在单独收进 `warnings` 并打印一行（当前 **312 条**，全是「list 里缺 key」），不计失败；
+> 真报错仍然算失败。那 312 条本身是个待办：我们的组件在部分列表里没给 key。
+
 ### 怎么量：`npm run size:report`
 
 `tools/bundle-size.mjs` 会临时构建一份带 sourcemap 的产物（不动 `dist/`），用 mappings 把每个字节

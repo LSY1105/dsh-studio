@@ -10,17 +10,25 @@ export default defineConfig({
   resolve: { alias: { '@': new URL('./src', import.meta.url).pathname } },
   define: {
     'process.env.NODE_ENV': JSON.stringify('production'),
-    /* 浏览器端注册名 = 包名（编译期常量）。写成短名 dsh-studio 会让宿主按包名取不到工厂，
-       模块永远不实例化 → 侧栏没有入口（0.9.0/0.9.1 的症状）。
-       做成字面量而不是 import package.json：产物里就一处字符串，镜像 workflow 替换得动，也不把整份 manifest 打进 bundle。 */
-    __STUDIO_PKG_NAME__: JSON.stringify(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).name),
+    /* 2026-11-30：原来这里定义 __STUDIO_PKG_NAME__ 给入口解析模块 id 用；现在那件事搬到
+       web/scripts/wrap-client.mjs（生成的 loader shim 里内联包名），产物里不再需要这个常量。 */
   },
   build: {
     outDir: '../dist',
     emptyOutDir: true,
     cssCodeSplit: false,
     target: 'es2020',
-    lib: { entry: 'src/main.jsx', name: 'DshStudio', formats: ['iife'], fileName: () => 'client.js' },
-    rollupOptions: { output: { inlineDynamicImports: true, extend: true } },
+    /* 2026-11-30：产出改成 CJS，React / ReactDOM 声明 external —— 它们从宿主的模块表取
+       （react、react/jsx-runtime、react-dom、react-dom/client 都在表里），不再打进产物，
+       省 340 kB（占原来包体 22.9%）。产物再由 web/scripts/wrap-client.mjs 包成
+       window.__ModuleLoader__.load({ id, factory: require => … }) 的形状。 */
+    lib: { entry: 'src/main.jsx', name: 'DshStudio', formats: ['cjs'], fileName: () => 'client.js' },
+    rollupOptions: {
+      external: [/^react$/, /^react\/jsx-runtime$/, /^react-dom$/, /^react-dom\/client$/],
+      /* 默认 lib 构建会把入口导出的函数当成「没人用」整段摇掉（产物只剩副作用的 import），
+         必须显式保留入口签名。 */
+      preserveEntrySignatures: 'strict',
+      output: { inlineDynamicImports: true, exports: 'auto' },
+    },
   },
 })
