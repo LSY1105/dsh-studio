@@ -12,10 +12,9 @@ import { fmtTime } from '../format.js'
 import { EmptyState } from '../../boardui/empty-state'
 import { ProgressTrack } from '../../components/base/progress/progress'
 import { PAGE } from './layout.js'
+import { StatCard } from '../../boardui/chart-card'
 
 const SURFACE = 'flex min-w-0 flex-col gap-3 rounded-xl border border-separator-border bg-background-primary-default p-4'
-const STAT_LABEL = 'text-caption-1-regular text-text-tertiary'
-const STAT_VALUE = 'text-title-2-semibold text-text-primary tabular-nums'
 const HINT = 'text-caption-1-regular text-text-tertiary'
 
 export function createProjectsPage({ h, React, api }) {
@@ -42,12 +41,12 @@ export function createProjectsPage({ h, React, api }) {
       return h('div', { className: 'p-6 text-body-2-regular text-text-secondary', 'data-projects-loading': '' }, '正在统计…')
     }
 
-    /* issue 给了就把这个数字变成入口：点一下落到这个项目里筛好的那些卡。 */
+    /* 统计卡统一用 StatCard（以前项目页/版本页各有自己一套，三页三种卡）。
+       issue 给了就把这个数字变成入口：点一下落到这个项目里筛好的那些卡。 */
     const stat = (value, label, warn, issue, project) => {
-      const body = [h('span', { className: warn === true ? `${STAT_VALUE} text-text-error-primary` : STAT_VALUE }, value),
-        h('span', { className: STAT_LABEL }, label)]
-      if (issue === undefined || typeof onOpenBoard !== 'function') return h('div', { className: 'flex flex-col gap-1' }, body)
-      return h('button', { className: 'flex flex-col gap-1 text-left', 'data-project-stat': issue, onClick: () => onOpenBoard(project, issue) }, body)
+      const cardNode = h(StatCard, { className: 'h-full', label, value: String(value ?? 0), warn: warn === true })
+      if (issue === undefined || typeof onOpenBoard !== 'function') return cardNode
+      return h('button', { className: 'min-w-0 text-left', 'data-project-stat': issue, onClick: () => onOpenBoard(project, issue) }, cardNode)
     }
 
     /* 命令面板搜到某个项目时定位那一条：给命中的卡加一圈，免得只切了页签找不到在哪。 */
