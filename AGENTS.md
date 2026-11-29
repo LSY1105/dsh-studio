@@ -22,7 +22,8 @@
 | `docs/auth.md` | 登录与免登录（LDAP / 本地超管 / 会话落库），从 README 拆出来 | ✅ 改登录逻辑时同步 |
 | `docs/ui.md` | 界面实现记录（shadcn 对齐 / 构建链 / 布局一致性 / 暗色巡检） | ✅ 改前端构建或样式体系时同步 |
 | `docs/manual.md` | **使用说明（人与 AI 共用）**：对象模型、一条需求的旅程、六道门禁、54 个工具的用法、设置项地图、数据在哪、**排障手册（症状→先查→怎么修）**、日常运维命令 | ✅ 用户能感知的行为变了就同步；排查经验也往 §8 里加 |
-| `docs/product.md` | **产品定义**：目标用户、核心场景、V1 范围与暂缓事项、可观察验收标准、落地顺序 | ✅ 改范围或验收口径时同步；新功能先看这里决定做不做 |
+| `docs/product.md` | **产品定义 v2（契约式）**：目标用户 / 5 个核心场景 / 第一版范围（12 组能力）/ 13 条暂缓（带重开条件）/ 33 条可观察验收标准 / 待确认清单 | ✅ 改范围或验收口径时同步；新功能先看这里决定做不做 |
+| `docs/product-v1.md` | **产品定义 v1（已归档，2026-11-29）**：AI Native 判断、第一版必做清单、#1–#35 能力演进史、§5.1/5.2/5.3 技术裁定（用例形态 / 三层测试 / 四棒协作） | ❌ 只读历史，不再更新 |
 
 ## 2. 三个前端文件的关系（最容易搞错的地方）
 
@@ -162,7 +163,7 @@ STUDIO_TOKEN=$(sudo journalctl -u dsh-web -n 50 | grep -o 'token=[A-Za-z0-9_-]*'
 - **白名单四处**（原来写的三件套少算了一处，2026-11-13 因此丢过 `config.design`）：`defaultConfig()`、**`mergeConfig(saved)`——重启加载时按显式键列表重建配置，没列进去的键会被静默抹掉**、`mergeConfig(patch)`/`publicConfig()`（可写 / 对外可见）、`sanitizeX()`（每个对象）。契约测试 `config: every default key survives a merge round trip` 会拦住漏掉的那处。
 - `StudioStore.mutate(fn)` **返回整份 state**，不是 `fn` 的返回值；要拿某张卡用 `store.snapshot().tasks.find(...)`。
 - 所有对外状态走 `publicState()`：`{ revision, config, tasks, requirements, releases, experts, … }`。
-- **破坏性路由必须带 `confirm`**（`src/host/access.js` 的 `DESTRUCTIVE_ROUTES` + `needsConfirm`）：删数据 / 清审计 / 改权限 / 发布 / 回滚 / 装机共 20 条，值不对就 400 `confirm_required`。新增这类路由时两处都要加（路由表 + 前端 `web/src/studio/destructive.js`），并有契约测试兜底。
+- **破坏性路由必须带 `confirm`**（`src/host/access.js` 的 `DESTRUCTIVE_ROUTES` + `needsConfirm`）：删数据 / 清审计 / 改权限 / 发布 / 回滚 / 装机共 22 条，值不对就 400 `confirm_required`。新增这类路由时两处都要加（路由表 + 前端 `web/src/studio/destructive.js`），并有契约测试兜底。
 - 路由统一挂在 `/studio-api`（`ctx.webServer.register({ kind:'prefix' })`）；新增路由记得同时更新权限分级 `accessLevelFor` 与 `/auth/*` 例外。
 - 迁移走 `config.schema` 版本号 + `#load()` 里的顺序迁移函数，禁止「就地猜测数据形状」。
 - 长任务（派单、GitLab 同步、飞书推送）不得阻塞请求线程；失败要写进任务 `history` 或审计，不许静默。
