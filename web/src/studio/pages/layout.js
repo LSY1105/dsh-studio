@@ -9,7 +9,9 @@
  * 每个直接子块限宽 1440 并居中 —— 超宽屏不再把一行拉到 2000px。
  */
 
-export const PAGE = 'flex min-w-0 flex-col gap-4 overflow-auto bg-background-secondary-default p-4 [&>*]:shrink-0 [&>*]:mx-auto [&>*]:w-full [&>*]:max-w-[1440px]'
+/* 页面容器：撑满可用宽度（用户决定不做 1440 限宽 —— 看板要铺开列，宽屏上其它页也跟着铺）。
+   间距只由 gap 决定，子块不再各自加 margin。 */
+export const PAGE = 'flex min-w-0 flex-col gap-4 overflow-auto bg-background-secondary-default p-4 [&>*]:shrink-0 [&>*]:w-full'
 export const PANEL = 'flex min-w-0 flex-col overflow-hidden rounded-xl border border-separator-border bg-background-primary-default shadow-xs'
 export const PANEL_HEAD = 'flex flex-wrap items-center gap-2 border-b border-separator-border px-4 py-3 text-body-2-medium text-text-primary'
 export const PANEL_BODY = 'flex min-w-0 flex-col gap-3 p-4'
