@@ -909,7 +909,12 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
           })(),
           (link('PRD', links.prd) || link('原型', links.proto) || link('验收标准', links.acceptance))
             ? h('div', { className: ROW, 'data-req-panel': 'overview' }, link('PRD 文档', links.prd), link('原型', links.proto), link('验收标准', links.acceptance))
-            : h('div', { className: 'flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-separator-border bg-background-secondary-default px-3 py-3 text-body-2-regular text-text-secondary', 'data-req-panel': 'overview' }, [h('span', null, '还没有登记 PRD / 原型 / 验收标准链接；PRD 与原型由产品在澄清后输出，可在这里补，或点右边「让产品补 PRD」。'), h(Button, { variant: 'ghost', size: 'sm', className: 'ms-2', onClick: async () => { const note = await promptDialog('想请产品补什么？', { title: '申请产品补 PRD', defaultValue: '需要产品输出 PRD 与原型' }); if (note === null) return; try { await api('/requirement/request-prd', { id: current.id, by: currentUser(), note }); toast('已申请产品补 PRD'); onChanged() } catch (error) { toast(error.message ?? String(error), 'error') } } }, '让产品补 PRD')]),
+            : h(EmptyState, {
+            'data-req-panel': 'overview',
+            title: '还没有登记 PRD / 原型 / 验收标准链接',
+            hint: 'PRD 与原型由产品在澄清后输出，可在这里补，或点下面的按钮申请。',
+            action: h(Button, { variant: 'ghost', size: 'sm', className: 'ms-2', onClick: async () => { const note = await promptDialog('想请产品补什么？', { title: '申请产品补 PRD', defaultValue: '需要产品输出 PRD 与原型' }); if (note === null) return; try { await api('/requirement/request-prd', { id: current.id, by: currentUser(), note }); toast('已申请产品补 PRD'); onChanged() } catch (error) { toast(error.message ?? String(error), 'error') } } }, '让产品补 PRD'),
+          }),
           current.description
             ? h('div', { className: `${PANEL} mt-4`, 'data-req-panel': 'overview' },
               h('div', { className: PANEL_HEAD },
