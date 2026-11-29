@@ -177,69 +177,9 @@ export function ReleasesPage({ focusRelease, state, onOpenTask }) {
       )),
   )
 
-  const detailPane = form === null
-    ? h('div', { className: HINT }, '左边选一个版本，或者新建一个。')
-    : h('div', { className: 'flex min-w-0 flex-col gap-3 rounded-xl border border-separator-border bg-background-primary-default p-4', 'data-release-detail': '' },
-      // 版本 ↔ 需求：卡上挂着哪条需求，这里就列哪条，不用人再维护一遍。
-      (release?.requirements ?? []).length === 0 ? null : h('div', { className: ROW },
-        h('span', { className: HINT }, `这个版本涉及 ${release.requirements.length} 条需求：`),
-        release.requirements.map(req => h(Chip, {
-          key: req.id, color: 'soft', title: req.title,
-        }, `${req.code || req.id} ${req.title}（${REQ_STATUS_LABEL[req.derived] ?? req.derived}）`)),
-      ),
-      h('div', { className: 'flex min-w-0 flex-wrap items-start justify-between gap-3' },
-        h('div', null,
-          h('div', { className: 'text-title-2-semibold text-text-primary' }, `${form.version || '未编号'} ${form.name}`.trim()),
-          h('div', { className: HINT }, release === undefined || release === null
-            ? '新版本：先填版本号与名字，保存后可以把卡挂进来'
-            : `创建于 ${fmtDate(release.createdAt)}${release.releasedAt > 0 ? ` · 发布于 ${fmtDate(release.releasedAt)}` : ''}${release.approveBy !== '' ? ` · 审批人 ${release.approveBy}` : ''}`),
-        ),
-        h('div', { className: ACTIONS },
-          h(Select, {
-            className: 'w-28', value: form.status, options: releaseStatusOptions,
-            'aria-label': '版本状态',
-            onChange: event => setForm({ ...form, status: event.target.value }),
-          }),
-        ),
-      ),
-      h('div', { className: `${PANEL} mt-1` },
-        h('div', { className: PANEL_HEAD }, '版本信息'),
-        h('div', { className: `${PANEL_BODY} grid gap-3 md:grid-cols-2` },
-          h('label', { className: FIELD }, h('span', { className: LABEL }, '版本号'),
-            h(TextField, { value: form.version, placeholder: 'v1.3.0', disabled: release?.status === 'released', onChange: event => setForm({ ...form, version: event.target.value }) })),
-          h('label', { className: FIELD }, h('span', { className: LABEL }, '版本名'),
-            h(TextField, { value: form.name, placeholder: '积分抵扣首个版本', onChange: event => setForm({ ...form, name: event.target.value }) })),
-          h('label', { className: FIELD }, h('span', { className: LABEL }, '业务项目'),
-            h(Select, {
-              className: 'w-full', value: form.project, options: projectOptions,
-              'aria-label': '业务项目',
-              onChange: event => setForm({ ...form, project: event.target.value }),
-            })),
-          h('label', { className: FIELD }, h('span', { className: LABEL }, '发布负责人'),
-            h(TextField, { value: form.owner, onChange: event => setForm({ ...form, owner: event.target.value }) })),
-          h('label', { className: FIELD }, h('span', { className: LABEL }, '计划发布时间'),
-            h(TextField, {
-              value: toDateInput(form.plannedAt),
-              onChange: event => setForm({ ...form, plannedAt: fromDateInput(event.target.value) }),
-            })),
-          h('label', { className: FIELD }, h('span', { className: LABEL }, '发布标签（tag）'),
-            h(TextField, { value: form.tagName ?? '', placeholder: 'v1.0.0', onChange: event => setForm({ ...form, tagName: event.target.value }) })),
-          h('label', { className: FIELD }, h('span', { className: LABEL }, '对应提交（sha，选填）'),
-            h(TextField, { value: form.commitSha ?? '', placeholder: 'a1b2c3d', onChange: event => setForm({ ...form, commitSha: event.target.value }) })),
-          h('div', { className: 'flex items-end justify-end gap-2 md:col-span-2' },
-            h(Button, { variant: 'primary', size: 'sm', disabled: busy, onClick: () => void act('/release/save', { release: form }, '版本已保存') }, '保存'),
-            form.id === ''
-              ? null
-              : h(Button, {
-                variant: 'destructive', size: 'sm',
-                disabled: busy,
-                onClick: async () => {
-                  const ok = await confirmDialog('删除这个版本？卡会保留，只是脱离版本。', { title: '删除版本', danger: true, okText: '删除' })
-                  if (ok) void act('/release/delete', { id: form.id }, '版本已删除')
-                },
-              }, '删除')),
-        ),
-      ),
+  /* 首屏顺序：先看「能不能发」（发布门禁），再看「版本信息」表单 ——
+     以前表单占满首屏、门禁要滚一屏才看到。两块抽成渲染函数后顺序一眼可见。 */
+  const renderGatePanel = () => (
       release === null || release === undefined
         ? null
         : h('div', { className: `${PANEL}` },
@@ -311,7 +251,76 @@ export function ReleasesPage({ focusRelease, state, onOpenTask }) {
             ),
             release.rollbackReason === '' ? null : h('div', { className: 'text-caption-1-regular text-text-error-primary' }, `回滚原因：${release.rollbackReason}`),
           ),
+        )
+  )
+  const renderInfoPanel = () => (
+      h('div', { className: `${PANEL} mt-1` },
+        h('div', { className: PANEL_HEAD }, '版本信息'),
+        h('div', { className: `${PANEL_BODY} grid gap-3 md:grid-cols-2` },
+          h('label', { className: FIELD }, h('span', { className: LABEL }, '版本号'),
+            h(TextField, { value: form.version, placeholder: 'v1.3.0', disabled: release?.status === 'released', onChange: event => setForm({ ...form, version: event.target.value }) })),
+          h('label', { className: FIELD }, h('span', { className: LABEL }, '版本名'),
+            h(TextField, { value: form.name, placeholder: '积分抵扣首个版本', onChange: event => setForm({ ...form, name: event.target.value }) })),
+          h('label', { className: FIELD }, h('span', { className: LABEL }, '业务项目'),
+            h(Select, {
+              className: 'w-full', value: form.project, options: projectOptions,
+              'aria-label': '业务项目',
+              onChange: event => setForm({ ...form, project: event.target.value }),
+            })),
+          h('label', { className: FIELD }, h('span', { className: LABEL }, '发布负责人'),
+            h(TextField, { value: form.owner, onChange: event => setForm({ ...form, owner: event.target.value }) })),
+          h('label', { className: FIELD }, h('span', { className: LABEL }, '计划发布时间'),
+            h(TextField, {
+              value: toDateInput(form.plannedAt),
+              onChange: event => setForm({ ...form, plannedAt: fromDateInput(event.target.value) }),
+            })),
+          h('label', { className: FIELD }, h('span', { className: LABEL }, '发布标签（tag）'),
+            h(TextField, { value: form.tagName ?? '', placeholder: 'v1.0.0', onChange: event => setForm({ ...form, tagName: event.target.value }) })),
+          h('label', { className: FIELD }, h('span', { className: LABEL }, '对应提交（sha，选填）'),
+            h(TextField, { value: form.commitSha ?? '', placeholder: 'a1b2c3d', onChange: event => setForm({ ...form, commitSha: event.target.value }) })),
+          h('div', { className: 'flex items-end justify-end gap-2 md:col-span-2' },
+            h(Button, { variant: 'primary', size: 'sm', disabled: busy, onClick: () => void act('/release/save', { release: form }, '版本已保存') }, '保存'),
+            form.id === ''
+              ? null
+              : h(Button, {
+                variant: 'destructive', size: 'sm',
+                disabled: busy,
+                onClick: async () => {
+                  const ok = await confirmDialog('删除这个版本？卡会保留，只是脱离版本。', { title: '删除版本', danger: true, okText: '删除' })
+                  if (ok) void act('/release/delete', { id: form.id }, '版本已删除')
+                },
+              }, '删除')),
         ),
+      )
+  )
+
+  const detailPane = form === null
+    ? h('div', { className: HINT }, '左边选一个版本，或者新建一个。')
+    : h('div', { className: 'flex min-w-0 flex-col gap-3 rounded-xl border border-separator-border bg-background-primary-default p-4', 'data-release-detail': '' },
+      // 版本 ↔ 需求：卡上挂着哪条需求，这里就列哪条，不用人再维护一遍。
+      (release?.requirements ?? []).length === 0 ? null : h('div', { className: ROW },
+        h('span', { className: HINT }, `这个版本涉及 ${release.requirements.length} 条需求：`),
+        release.requirements.map(req => h(Chip, {
+          key: req.id, color: 'soft', title: req.title,
+        }, `${req.code || req.id} ${req.title}（${REQ_STATUS_LABEL[req.derived] ?? req.derived}）`)),
+      ),
+      h('div', { className: 'flex min-w-0 flex-wrap items-start justify-between gap-3' },
+        h('div', null,
+          h('div', { className: 'text-title-2-semibold text-text-primary' }, `${form.version || '未编号'} ${form.name}`.trim()),
+          h('div', { className: HINT }, release === undefined || release === null
+            ? '新版本：先填版本号与名字，保存后可以把卡挂进来'
+            : `创建于 ${fmtDate(release.createdAt)}${release.releasedAt > 0 ? ` · 发布于 ${fmtDate(release.releasedAt)}` : ''}${release.approveBy !== '' ? ` · 审批人 ${release.approveBy}` : ''}`),
+        ),
+        h('div', { className: ACTIONS },
+          h(Select, {
+            className: 'w-28', value: form.status, options: releaseStatusOptions,
+            'aria-label': '版本状态',
+            onChange: event => setForm({ ...form, status: event.target.value }),
+          }),
+        ),
+      ),
+      renderGatePanel(),
+      renderInfoPanel(),
       release === null || release === undefined
         ? null
         : h('div', { className: `${PANEL}` },

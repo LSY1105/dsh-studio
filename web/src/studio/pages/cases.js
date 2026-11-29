@@ -341,7 +341,7 @@ export function CasesPage({ state, onOpenTask, onOpenBoard }) {
                   h(TableColumn, { id: 'meta' }, '所属卡片 / 需求'),
                   h(TableColumn, { id: 'kind' }, '类型'),
                   h(TableColumn, { id: 'priority' }, '优先级'),
-                  h(TableColumn, { id: 'at' }, '最近执行'),
+                  h(TableColumn, { id: 'at', width: 112, minWidth: 100 }, '最近执行'),
                   h(TableColumn, { id: 'more' }, '明细'),
                 ),
                 h(TableBody, null,
