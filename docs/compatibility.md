@@ -6,12 +6,12 @@
 
 | 项 | 值 |
 | --- | --- |
-| dsh-studio | `package.json` `version: 0.19.3` |
+| dsh-studio | `package.json` `version: 0.19.4` |
 | DeepSeek Harness | `0.2.2-rc.1`（`dsh --version`） |
 | Node | `v24.22.2`（Linux 目标机）；本机 Windows `v24.19.0` |
 | 目标系统 | Ubuntu 24.04，`dsh web` 监听 `18080`，nginx `:80` 反代并注入 `dsh-auth-*` cookie |
 | 插件安装方式 | npm：`dsh plugin --profile web add @marsken/dsh-studio`；本地开发：`add link:~/dsh-studio`（profile `web`） |
-| 验证范围 | 0.19.3：七个页面的一轮完整评审（UI / UX / 视觉验收各评一遍）—— 容器统一、三处对比度、看板首屏不再裁列、「阻塞」口径唯一、13 处「有数字没入口」全部补完、三套 KPI 卡合成一套、设置页标题层级、空态语言统一。`npm test` 818 条 / 817 通过 / 1 跳过（`TZ=UTC` 同）；`verify:pages` 56、`verify:audit` 0 违规、`release:check` 7 项；**目标机 192.168.120.218 真机**：`probe:panel` **103/103**、`smoke`、`sweep` 7/7；看板 8 列实测 1320px 无横向溢出、40 张卡完整可见。0.19.2 及更早的验证记录见 git 历史。 |
+| 验证范围 | 0.19.4：页面改回**撑满整个宽度**（取消 0.19.3 的 1440 限宽）、版本页首屏把「发布门禁」提到「版本信息」之前、用例表「最近执行」改列宽（112/100）后不再折行。`npm test` 818 条 / 817 通过 / 1 跳过（`TZ=UTC` 同）；`release:check` 7 项；**目标机 192.168.120.218 真机**：`release:preflight` 17 项（panel **103/103**、smoke、sweep 7/7）；2560 实测四页内容块 2248px（0.19.3 为 1440）、用例该列 148px / 行高 41px。0.19.3 及更早的验证记录见 git 历史。 |
 | 兼容声明 | `engines.dsh: ">=0.2.2-rc.1"`、`dsh.compatibility.dshReleases: { "0.2.2-rc.1+": "compatible" }` |
 
 > 结论：只在 **0.2.2-rc.1** 上做过端到端验证。0.2.2 正式版、以及 `<0.2.2` 均未验证。
