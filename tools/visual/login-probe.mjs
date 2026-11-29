@@ -63,6 +63,17 @@ page.on('pageerror', (e) => errors.push(String(e).slice(0, 160)))
 await page.goto(base + '/', { waitUntil: 'domcontentloaded', timeout: 60000 })
 await page.waitForSelector('[data-dsh-studio] form', { timeout: 45000 }).catch(() => {})
 await sleep(800)
+/* 现在的契约：locked 只挡写、不挡读 —— 先断言面板渲染出来了，再点「登录」把 overlay 打开。 */
+const panelRendered = await page.evaluate(() => document.querySelectorAll('[data-dsh-studio] [data-head-tabs] [role="tab"]').length >= 3)
+check('locked 状态下面板仍可读（免登录读）', panelRendered === true)
+const openedGate = await page.evaluate(() => {
+  const button = [...document.querySelectorAll('[data-dsh-studio] button')].find(node => String(node.textContent ?? '').trim() === '登录')
+  if (button === undefined) return false
+  button.click()
+  return true
+})
+check('点「登录」能打开登录卡', openedGate === true)
+await sleep(800)
 console.log('页面文本：' + (await page.evaluate(() => (document.body.innerText || '').slice(0, 160).replace(/\s+/g, ' '))))
 
 const gate = await page.evaluate(() => {
@@ -90,7 +101,9 @@ await page.evaluate(() => {
 })
 await sleep(200)
 const submitted = await page.evaluate(() => {
-  const btn = [...document.querySelectorAll('[data-dsh-studio] button')].find((el) => /登录/.test((el.textContent || '').trim()))
+  /* 现在页面上有两个「登录」：标题栏那个只是打开 overlay，真正提交的是登录卡里的按钮。 */
+  const scope = document.querySelector('[data-dsh-studio] form') ?? document.querySelector('[data-dsh-studio]')
+  const btn = [...scope.querySelectorAll('button')].find((el) => /登录/.test((el.textContent || '').trim()))
   if (!btn) return false
   btn.click()
   return true
