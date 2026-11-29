@@ -49,9 +49,6 @@ export function AccessPanel({ state, config, onChanged }) {
   const audit = state.audit ?? []
   const [draft, setDraft] = React.useState({ name: '', role: 'member' })
   const [busy, setBusy] = React.useState(false)
-  /* 种子包：把当前专家/技能/列负责人/模板带走（不含密钥），或把别处的导回来。 */
-  const [seedNote, setSeedNote] = React.useState(null)
-  const [seedBusy, setSeedBusy] = React.useState(false)
   const [note, setNote] = React.useState(null)
   const [onlyBy, setOnlyBy] = React.useState('')
   const [onlyFailed, setOnlyFailed] = React.useState(false)
@@ -573,6 +570,9 @@ export function StoragePanel({ state, onChanged }) {
   const [error, setError] = React.useState(null)
   const [notice, setNotice] = React.useState(null)
   const [busy, setBusy] = React.useState(false)
+  /* 种子包：把当前专家/技能/列负责人/模板带走（不含密钥），或把别处的导回来。 */
+  const [seedNote, setSeedNote] = React.useState(null)
+  const [seedBusy, setSeedBusy] = React.useState(false)
 
   const load = React.useCallback(() => {
     api('/snapshots')

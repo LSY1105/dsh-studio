@@ -2154,3 +2154,8 @@ UX 架构师列的第 7 条：「卡 → 需求这条路**根本不存在**」�
 真机结果：218（8 位专家 / 114 技能）升级后 `state.seed={applied:1,reason:existing-library}`、专家数不变；
 导出 8 专家 / 114 技能 / 8 列 / 7 模板且无敏感词；导入一条自检技能后公开态可见（114→115）、删掉回 114。
 `npm test` 826（825 通过 / 1 跳过，新增 tests/seed.test.mjs 8 条）、`probe:panel` 103/103、包体 1,525,174 B（余 586 B）。
+
+**这次发版自己被门禁抓了一次，记一下**：0.19.5 第一次部署后 `verify:sweep` 报「设置页分区异常（数据与备份：text=0）」——
+原因是我把 `seedBusy` / `seedNote` 两个 state 插到了 `AccessPanel`，而使用它们的 JSX 在 `StoragePanel`，
+于是整个「数据与备份」面板 `ReferenceError: seedBusy is not defined` 渲染成空白。挪回正确的组件后 `sweep 7/7`、`preflight 19 项`全过。
+`probe:panel` 当时是 103/103 —— 它不看设置里的这个分区，所以抓不到；抓到的正是 `sweep`。
