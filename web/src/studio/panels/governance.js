@@ -49,6 +49,9 @@ export function AccessPanel({ state, config, onChanged }) {
   const audit = state.audit ?? []
   const [draft, setDraft] = React.useState({ name: '', role: 'member' })
   const [busy, setBusy] = React.useState(false)
+  /* 种子包：把当前专家/技能/列负责人/模板带走（不含密钥），或把别处的导回来。 */
+  const [seedNote, setSeedNote] = React.useState(null)
+  const [seedBusy, setSeedBusy] = React.useState(false)
   const [note, setNote] = React.useState(null)
   const [onlyBy, setOnlyBy] = React.useState('')
   const [onlyFailed, setOnlyFailed] = React.useState(false)
@@ -593,6 +596,37 @@ export function StoragePanel({ state, onChanged }) {
       .finally(() => setBusy(false))
   }
 
+  const exportSeed = () => {
+    setSeedBusy(true)
+    api('/seed/export')
+      .then(out => {
+        const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' })
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(blob)
+        link.download = `dsh-studio-seed-${new Date().toISOString().slice(0, 10)}.json`
+        link.click()
+        URL.revokeObjectURL(link.href)
+        setSeedNote(`已导出 ${(out.experts ?? []).length} 位专家 / ${(out.skills ?? []).length} 个技能`)
+      })
+      .catch(cause => setSeedNote('导出失败：' + (cause instanceof Error ? cause.message : String(cause))))
+      .finally(() => setSeedBusy(false))
+  }
+  const importSeed = async file => {
+    setSeedBusy(true)
+    setSeedNote(null)
+    try {
+      const seed = JSON.parse(await file.text())
+      const out = await api('/seed/import', { mode: 'merge', seed })
+      setSeedNote(`已导入：新增 ${out.added ?? 0} 项、跳过 ${out.skipped ?? 0} 项`)
+      load()
+      onChanged?.()
+    } catch (cause) {
+      setSeedNote('导入失败：' + (cause instanceof Error ? cause.message : String(cause)))
+    } finally {
+      setSeedBusy(false)
+    }
+  }
+
   const when = at => {
     const date = new Date(Number(at) || 0)
     return `${date.getMonth() + 1}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`
@@ -613,6 +647,16 @@ export function StoragePanel({ state, onChanged }) {
       kv('密钥文件（600 权限，明文不进台账）', info?.secretsFile ?? '—'),
       kv('保留快照', `${info?.snapshots ?? 0} / ${info?.snapshotLimit ?? 0}`),
       h('div', { className: HINT }, '每次写操作都会在同一个事务里先存一份快照，再更新台账；多进程同时写会排队（busy_timeout 5s），不会互相覆盖。'),
+    ),
+    h('div', { className: SECTION, 'data-section': 'seed' },
+      h('div', { className: SECTION_HEAD },
+        h('div', { className: SECTION_TITLE }, '默认专家与技能（种子）'),
+        h(Button, { variant: 'secondary', size: 'sm', disabled: seedBusy, onClick: exportSeed, 'data-seed': 'export' }, '导出'),
+        h('label', { className: 'ds-btn ds-btn-ghost ds-btn-sm cursor-pointer', 'data-seed': 'import' }, '导入',
+          h('input', { type: 'file', accept: 'application/json', className: 'hidden', onChange: event => { const file = event.target.files?.[0]; if (file !== undefined) void importSeed(file); event.target.value = '' } })),
+      ),
+      h('div', { className: HINT }, '导出不含密钥；同名跳过，不覆盖你改过的。'),
+      seedNote !== null ? h('div', { className: OK, role: 'status' }, seedNote) : null,
     ),
     h('div', { className: SECTION, 'data-section': 'snapshots' },
       h('div', { className: SECTION_HEAD },

@@ -49,6 +49,16 @@ if (HOST === '' || USER === '') {
 const META = ['package.json', 'cordis.patch.yml', 'icon.svg', 'README.md']
 
 const root = process.cwd()
+/** 全文件遍历（seeds/ 里是 .json 与 .md，不能复用只收 .js 的 walk）。 */
+const walkAll = (dir, acc = []) => {
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    if (statSync(full).isDirectory()) walkAll(full, acc)
+    else acc.push(full)
+  }
+  return acc
+}
+
 const walk = dir => readdirSync(dir).flatMap(name => {
   const full = join(dir, name)
   return statSync(full).isDirectory() ? walk(full) : (name.endsWith('.js') ? [full] : [])
@@ -58,6 +68,11 @@ const walk = dir => readdirSync(dir).flatMap(name => {
 const files = [
   { local: join(root, 'index.js'), remote: 'index.js' },
   { local: join(root, 'dist/client.js'), remote: 'client.js' },
+  /* 内置种子 seeds/ 也要传：不传的话启动钩子找不到目录，默认专家/技能就永远播不进去。 */
+  ...walkAll(join(root, 'seeds')).map(full => ({
+    local: full,
+    remote: 'seeds/' + full.slice(join(root, 'seeds').length + 1).split('\\').join('/'),
+  })),
   ...walk(join(root, 'src/host')).map(full => ({
     local: full,
     remote: 'src/host/' + full.slice(join(root, 'src/host').length + 1).split('\\').join('/'),
@@ -80,6 +95,7 @@ cp "$DEST/package.json" "${TMP}/package.json.$STAMP.bak" 2>/dev/null || true
 cp "${TMP}/index.js" "$DEST/index.js"
 cp "${TMP}/client.js" "$DEST/client.js"
 if [ -d "${TMP}/src" ]; then mkdir -p "$DEST/src"; cp -r "${TMP}/src/." "$DEST/src/"; fi
+if [ -d "${TMP}/seeds" ]; then mkdir -p "$DEST/seeds"; cp -r "${TMP}/seeds/." "$DEST/seeds/"; fi
 for f in package.json cordis.patch.yml icon.svg README.md; do [ -f "${TMP}/$f" ] && cp "${TMP}/$f" "$DEST/$f"; done
 if [ -d "${TMP}/locale" ]; then mkdir -p "$DEST/locale"; cp -r "${TMP}/locale/." "$DEST/locale/"; fi
 cd "$DEST" && node --check index.js || { echo "SYNTAX_FAIL"; exit 1; }
@@ -94,7 +110,7 @@ AFTER=$(systemctl show dsh-web -p ExecMainStartTimestamp --value 2>/dev/null || 
 if [ "$BEFORE" = "$AFTER" ]; then echo "restart=NOT-APPLIED"; else [ -z "$RESTARTED" ] && RESTARTED=applied; echo "restart=$RESTARTED"; fi
 for i in $(seq 1 25); do if ss -ltn 2>/dev/null | grep -q ':18080'; then break; fi; sleep 1; done
 echo "active=$(systemctl is-active dsh-web)"
-echo "files=$(find "$DEST/src/host" -name '*.js' | wc -l)"
+echo "files=$(find "$DEST/src/host" -name '*.js' | wc -l) seeds=$(find "$DEST/seeds" -type f 2>/dev/null | wc -l)"
 STATE=000
 # 探 /health 而不是 /studio-api/state：/studio-api 现在过宿主的信任栅栏
 # （没有已认证的浏览器会话就 401），拿它当探活只会把「服务起来了」误判成 401。
@@ -162,7 +178,10 @@ if (PASSWORD !== '') {
         stream.stderr.on('data', d => { out += d.toString() })
         stream.on('close', () => res(out))
       }))
-      await run(`mkdir -p ${TMP}/src/host/routes ${TMP}/locale`)
+      /* 上传前列出所有目标目录一次建好（seeds/skills/<name>/ 这类嵌套目录以前没人建）。 */
+      const dirsForUpload = [...new Set(files.map(file => file.remote.split('/').slice(0, -1).join('/')).filter(dir => dir !== ''))]
+        .map(dir => `${TMP}/${dir}`)
+      await run(`mkdir -p ${TMP}/src/host/routes ${TMP}/locale ${TMP}/seeds/skills ${dirsForUpload.join(' ')}`)
       console.log(`开始上传 ${files.length} 个文件`)
       let uploaded = 0
       for (const file of files) {
@@ -192,7 +211,7 @@ if (PASSWORD !== '') {
   const ssh = (...argv) => execFileSync('ssh', ['-p', String(PORT), ...(KEY === '' ? [] : ['-i', KEY.replace('~', homedir())]), `${USER}@${HOST}`, ...argv], { encoding: 'utf8' })
   const scp = (...argv) => execFileSync('scp', ['-P', String(PORT), ...(KEY === '' ? [] : ['-i', KEY.replace('~', homedir())]), ...argv], { encoding: 'utf8' })
   console.log(`连接就绪：${USER}@${HOST}:${PORT}（key 模式）`)
-  ssh(`mkdir -p ${TMP}/src/host/routes ${TMP}/locale`)
+  ssh(`mkdir -p ${TMP}/src/host/routes ${TMP}/locale ${TMP}/seeds/skills`)
   console.log(`开始上传 ${files.length} 个文件`)
   for (const file of files) {
     const target = file.remote.startsWith('src/') ? `${TMP}/${file.remote}` : `${TMP}/${file.remote}`

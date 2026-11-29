@@ -17,6 +17,7 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile, chmod } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /** Cordis plugin name. */
 export const name = 'dsh-studio'
@@ -79,6 +80,7 @@ import { configureInsightsRoutes, handleInsightsRoute } from './src/host/routes/
 import { configureStateRoutes, handleStateRoute } from './src/host/routes/state.js'
 import { configureAdminRoutes, handleAdminRoute } from './src/host/routes/admin.js'
 import { configureSkillsRoutes, handleSkillsRoute } from './src/host/routes/skills.js'
+import { applySeedAtBoot } from './src/host/seed.js'
 import { INTEGRATION, markHealth, escalateHealth, healthReport, restoreHealth, projectReady, gitlabReady, gitlabMergeRequestDetail, gitlabRequest, gitlabSync, mergeMergeRequest, publishMergeGate, feishuPush, feishuBroadcast, broadcastChange, configureIntegrations } from './src/host/integrations.js'
 import { SecretStore, StudioStore } from './src/host/store.js'
 
@@ -938,6 +940,8 @@ function publicState(store) {
   return {
     revision: state.revision,
     updatedAt: state.updatedAt,
+    /* 内置种子（seeds/）的应用情况：给面板与排障看「默认专家/技能导没导过」。 */
+    seed: state.seed === null || state.seed === undefined ? null : { applied: Number(state.seed.applied) || 0, at: Number(state.seed.at) || 0, reason: String(state.seed.reason ?? "") },
     profile: hostProfile || 'web',
     statuses: STATUSES,
     roles: state.config.roles ?? ROLE_IDS,
@@ -2495,6 +2499,12 @@ export function apply(ctx) {
     return () => { alive = false }
   }, 'dsh-studio: host profile')
 
+  /* 内置种子：seeds/ 随包发布（专家 + 技能）。库里没有同 id/name 才补，不覆盖用户改动。 */
+  ctx.effect(() => {
+    void applySeedAtBoot({ store, skills, seedDir: join(dirname(fileURLToPath(import.meta.url)), 'seeds'), log: console.log })
+      .catch(error => console.error('[dsh-studio] seed import failed; continuing', error))
+    return () => {}
+  }, 'dsh-studio: built-in seed')
   // Materialize the library once at boot so a wiped ~/.dsh/skills heals itself.
   ctx.effect(() => {
     skills.syncAll().catch(() => {})
@@ -2595,7 +2605,7 @@ export function apply(ctx) {
   deleteProjectFolder: (store, projectId) => deleteProjectFolder(store, projectId, larkJson) })
     configureAgentsRoutes({ publicState, readJsonBody, sendJson, getDispatcher: () => activeDispatcher })
     configureConnectRoutes({ mirrorCardsToBitable, applyConfig, installedPackages, publicState, readJsonBody, resolvePackageName, runPluginCli, sendJson, upsertById, getSyncTimer: () => syncTimer })
-    configureAdminRoutes({ applyConfig, checkToolAccess, getWorkspaceRegistry: () => ctx.get?.('workspaceRegistry'), operatorFromSessionId, operatorOf, publicState, readJsonBody, sendJson })
+    configureAdminRoutes({ applyConfig, checkToolAccess, getSkills: () => activeSkills, getWorkspaceRegistry: () => ctx.get?.('workspaceRegistry'), operatorFromSessionId, operatorOf, publicState, readJsonBody, sendJson })
     configureSkillsRoutes({ isSkillName, readJsonBody, sendJson, skillFromMarkdown, skillFromZip, skillsRoot, getSkills: () => activeSkills })
     configureInsightsRoutes({ readJsonBody, getDispatcher: () => activeDispatcher, sendJson, buildMetrics, buildAnalytics, workloadReport, burndownReport })
     configureReleasesRoutes({ sendJson, readJsonBody, publicState, releaseGate, releaseNotes, releaseRequirements, releaseRuleViolations, releaseDeploys })

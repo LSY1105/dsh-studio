@@ -1,8 +1,10 @@
 import { sanitizeAccess } from '../domain.js'
-const INJECTED = ["applyConfig","checkToolAccess","getWorkspaceRegistry","operatorFromSessionId","operatorOf","publicState","readJsonBody","sendJson"]
+import { applySeedImport, buildSeedExport, parseSeedImport } from '../seed-package.js'
+const INJECTED = ["applyConfig","checkToolAccess","getSkills","getWorkspaceRegistry","operatorFromSessionId","operatorOf","publicState","readJsonBody","sendJson"]
 let host = {
   applyConfig: () => {},
   checkToolAccess: () => {},
+  getSkills: () => undefined,
   getWorkspaceRegistry: () => undefined,
   operatorFromSessionId: () => {},
   operatorOf: () => {},
@@ -16,6 +18,51 @@ export function configureAdminRoutes(services) {
 }
 
 export async function handleAdminRoute({ method, route, req, res, store, url }) {
+/* 种子包：把当前这套专家/技能/列负责人/模板带走（不含密钥）。与内置 seeds/ 同一形状。 */
+if (method === 'GET' && route === '/seed/export') {
+  const snapshot = store.snapshot()
+  const library = host.getSkills?.()
+  /* 技能真源是技能库（~/.dsh/skills + JSON）；store 里的 state.skills 不是给人看的那份。 */
+  const skillsNow = typeof library?.list === 'function' ? library.list() : (snapshot.skills ?? [])
+  const body = buildSeedExport({ ...snapshot, skills: skillsNow }, { app: String(host.appVersion?.() ?? '') })
+  res.setHeader('content-type', 'application/json; charset=utf-8')
+  res.setHeader('content-disposition', `attachment; filename="dsh-studio-seed-${new Date().toISOString().slice(0, 10)}.json"`)
+  host.sendJson(res, 200, body)
+  return true
+}
+if (method === 'POST' && route === '/seed/import') {
+  const body = await host.readJsonBody(req)
+  const mode = String(body?.mode ?? 'merge')
+  if (!['merge', 'skip', 'replace'].includes(mode)) {
+    host.sendJson(res, 400, { ok: false, error: 'mode 只能是 merge / skip / replace' })
+    return true
+  }
+  if (mode === 'replace' && String(body?.confirm ?? '') !== 'replace') {
+    host.sendJson(res, 400, { ok: false, error: 'replace 会覆盖同名专家与技能，confirm 必须填 replace', code: 'confirm_required' })
+    return true
+  }
+  const parsed = parseSeedImport(body?.seed ?? body)
+  if (parsed.ok !== true) {
+    host.sendJson(res, 400, { ok: false, error: parsed.error })
+    return true
+  }
+  const library = host.getSkills?.()
+  const skillsNow = typeof library?.list === 'function' ? library.list() : (Array.isArray(store.snapshot().skills) ? store.snapshot().skills : [])
+  const stateNow = store.snapshot()
+  const incoming = { seedVersion: parsed.seed.seedVersion, experts: parsed.seed.experts, skills: parsed.seed.skills }
+  const merged = applySeedImport({ experts: Array.isArray(stateNow?.config?.experts) ? stateNow.config.experts : [], skills: skillsNow, config: stateNow?.config ?? {} }, incoming, { mode: mode === 'skip' ? 'merge' : mode })
+  await store.mutate(state => {
+    state.config.experts = merged.experts
+    state.seed = merged.seed
+  })
+  if (typeof library?.mutate === 'function') {
+    await library.mutate(draft => { draft.skills = merged.skills })
+    if (merged.added > 0) await library.syncAll().catch(() => {})
+  }
+  host.sendJson(res, 200, { ok: true, mode, added: merged.added, updated: merged.updated, skipped: merged.skipped })
+  return true
+}
+
 if (method === 'POST' && route === '/config') {
   const body = await host.readJsonBody(req)
   /* access 归 /access/save 管：从 /config 传进来会被 mergeConfig 静默丢掉却返回 200
