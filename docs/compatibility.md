@@ -6,12 +6,12 @@
 
 | 项 | 值 |
 | --- | --- |
-| dsh-studio | `package.json` `version: 0.19.2` |
+| dsh-studio | `package.json` `version: 0.19.3` |
 | DeepSeek Harness | `0.2.2-rc.1`（`dsh --version`） |
 | Node | `v24.22.2`（Linux 目标机）；本机 Windows `v24.19.0` |
 | 目标系统 | Ubuntu 24.04，`dsh web` 监听 `18080`，nginx `:80` 反代并注入 `dsh-auth-*` cookie |
 | 插件安装方式 | npm：`dsh plugin --profile web add @marsken/dsh-studio`；本地开发：`add link:~/dsh-studio`（profile `web`） |
-| 验证范围 | 0.19.2：三处静默失效的主题变量（灰字特异性 / 深色骨架 / 等宽回退）、卡片抽屉「执行记录」五批（结论优先 / 降噪 / 重排 / 窄屏 / 终验）、效能页四批（吸顶唯一 / 告警一张表 / 层级与左轨 / 结论可点）。`npm test` 812 条 / 811 通过 / 1 跳过（`TZ=UTC` 同）；`verify:pages` 56、`verify:audit` 29 模块 0 违规、`release:check` 7 项；**目标机 192.168.120.218 真机**：`probe:panel` **103/103**（含执行记录区块顺序与门禁四态）；深浅色截图 md5 不同、640px 抽屉面板 456px。0.19.1 及更早的验证记录见 git 历史。 |
+| 验证范围 | 0.19.3：七个页面的一轮完整评审（UI / UX / 视觉验收各评一遍）—— 容器统一、三处对比度、看板首屏不再裁列、「阻塞」口径唯一、13 处「有数字没入口」全部补完、三套 KPI 卡合成一套、设置页标题层级、空态语言统一。`npm test` 818 条 / 817 通过 / 1 跳过（`TZ=UTC` 同）；`verify:pages` 56、`verify:audit` 0 违规、`release:check` 7 项；**目标机 192.168.120.218 真机**：`probe:panel` **103/103**、`smoke`、`sweep` 7/7；看板 8 列实测 1320px 无横向溢出、40 张卡完整可见。0.19.2 及更早的验证记录见 git 历史。 |
 | 兼容声明 | `engines.dsh: ">=0.2.2-rc.1"`、`dsh.compatibility.dshReleases: { "0.2.2-rc.1+": "compatible" }` |
 
 > 结论：只在 **0.2.2-rc.1** 上做过端到端验证。0.2.2 正式版、以及 `<0.2.2` 均未验证。

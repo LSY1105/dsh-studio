@@ -380,6 +380,15 @@ studio_task_check          { id, itemId, note }         // 清单逐项勾，附
 > 2026-11-27 之前，项目筛选只作用于负载/质量/成本，其它几项恒为全公司 —— 因此同一时间点
 > 「切项目前后」的这些数会不一样，那是修正，不是数据变了。
 
+### §8.3 部署之后探针全红？先重新取 token
+
+`tools/deploy.mjs` 会重启 `dsh-web`，**重启会轮换登录 token**。拿部署前那份 token 跑
+`release:preflight` / `smoke` / `probe:panel`，会自动登录失败、页面停在登录态，
+表现是「侧栏进不去 / 等不到 `[data-dsh-studio]`」—— 看起来像整片功能坏了，其实只是凭据过期。
+
+顺序：**部署 → 重新取 token → 再跑探针**。2026-11-29 发 0.19.3 前就踩了一次：
+第一次 preflight 红了 smoke 与 sweep，重取 token 后 17 项全过。
+
 ## §9 日常运维
 
 | 场景 | 命令 |
