@@ -1428,9 +1428,13 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                 h(ChipField, { variant: REVIEW_CHIP_VARIANT[coding.review.status] ?? 'gray', 'data-review': coding.review.status }, CODING_REVIEW_LABEL[coding.review.status] ?? coding.review.status),
                h('div', { className: GROW },
                   h('div', { className: PANEL_LINE }, [coding.agent || '未登记 agent', coding.model, coding.branch].filter(Boolean).join(' · ')),
-                  coding.context === '' ? null : h('details', { 'data-coding-context': '' },
-                    h('summary', { className: HINT + ' cursor-pointer', title: coding.context }, coding.context.length > 80 ? coding.context.slice(0, 80) + '…' : coding.context),
-                    h('div', { className: HINT + ' mt-1 whitespace-pre-wrap break-words' }, coding.context)),
+                  /* 先归一成字符串再判断：字段缺失（老记录 / 半截记录 / 夹具）时不能拿 undefined 去读 .length，
+                     否则整个面板会渲染失败（facts-probe 2026-11-29 的红就是这个）。 */
+                  (() => { const context = String(coding.context ?? '')
+                    return context === '' ? null : h('details', { 'data-coding-context': '' },
+                      h('summary', { className: HINT + ' cursor-pointer', title: context }, context.length > 80 ? context.slice(0, 80) + '…' : context),
+                      h('div', { className: HINT + ' mt-1 whitespace-pre-wrap break-words' }, context))
+                  })(),
                 ),
                 (() => {
                   const unit = coding.unitTests ?? {}
@@ -1573,16 +1577,16 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                     : null,
                 )
               })(),
-              coding.review.note === '' && coding.review.status === 'pending'
+              String(coding.review.note ?? '') === '' && coding.review.status === 'pending'
                 ? null
                 : h('div', { className: NOTE_BOX + ' text-text-primary', 'data-review-note': coding.review.status },
                   h('div', { className: 'text-caption-1-medium text-text-secondary' },
                     `评审意见${coding.review.by === '' ? '' : ` · ${coding.review.by}${coding.review.at > 0 ? ` · ${fmtTime(coding.review.at)}` : ''}`}`),
-                  coding.review.note === ''
+                  String(coding.review.note ?? '') === ''
                     ? h('div', null, '（没有填写意见）')
                     : h('details', { 'data-review-note-full': '' },
-                      h('summary', { className: 'cursor-pointer break-words' }, coding.review.note.length > 90 ? coding.review.note.slice(0, 90) + '…' : coding.review.note),
-                      h('div', { className: 'mt-1 whitespace-pre-wrap break-words' }, coding.review.note))),
+                      h('summary', { className: 'cursor-pointer break-words' }, String(coding.review.note).length > 90 ? String(coding.review.note).slice(0, 90) + '…' : String(coding.review.note)),
+                      h('div', { className: 'mt-1 whitespace-pre-wrap break-words' }, String(coding.review.note)))),
             ),
           codingDraft === null
             ? h('div', { className: ROW },
