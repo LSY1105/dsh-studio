@@ -2128,3 +2128,29 @@ UX 架构师列的第 7 条：「卡 → 需求这条路**根本不存在**」�
 以前它们不在任何自动门禁里，所以才能烂这么久。现在发版前必跑（本地 60 秒级）。
 
 `npm test 818`（817 通过 / 1 跳过）、`release:preflight` 探针段全绿。
+
+### 2026-11-30（默认专家与技能进仓库：seeds/ + 导出/导入）
+
+用户要求「默认专家和技能都需要默认在项目中」——以前两者都在 `~/.dsh`（换机器就没了）：技能在 `~/.dsh/skills`，
+专家 prompt 在 `dsh-studio.db` 的 config blob 里，仓库一份都没有。
+
+- 新增 `seeds/experts.json`（5 位内置专家；`promptSource=instance` 表示该 prompt 在真实实例上跑过，`=code` 取自 DEFAULT_ROLES）
+  与 `seeds/skills/`（10 个强相关技能）、`seeds/README.md`；`package.json` 的 `files` 加 `seeds`，打包自检能看到 12 个种子文件。
+- 新增 `src/host/seed.js`（`loadSeedFiles` / `shouldApplySeed` / `mergeSeed` / `applySeedAtBoot`）：
+  **只在库为空、或播过种且 seedVersion 升了时导入**；按 id/name 匹配**跳过已有项**，不覆盖用户改动；
+  `state.seed` 记版本只播一次。老库升级上来按设计不补种（reason=existing-library），要加用「导入种子」。
+- 新增 `src/host/seed-package.js` + `GET /seed/export`、`POST /seed/import`：白名单式导出（**不含密钥**，项目不带本机路径），
+  三种策略 merge/skip/replace（replace 要 confirm 词），设置 →「数据与备份」里两个按钮。
+- `tools/deploy.mjs` 现在会传 `seeds/`（以前只传 index.js / dist / src），并在自检里打印 `seeds=N`。
+
+真机连踩四个坑（都已修、都写进 manual §8.2）：
+
+1. `deploy.mjs` 的 `walk()` 只收 `.js`，`seeds/` 里的 `.json`/`.md` 传了个空目录（`seeds=0`）；
+2. 嵌套目录没建，`seeds/skills/<name>/SKILL.md` 的父目录不存在；
+3. `config.columns` 与 `config.templates` 是**对象不是数组**，导出直接 400；
+4. **技能真源是 SkillLibrary**（`~/.dsh/skills` + JSON），只写台账 `state.skills` 的话导入「成功」但界面看不到、会话也加载不到；
+   另外启动钩子早于 `store.ready`，第一次播种写进了随后被真实数据覆盖的内存态。
+
+真机结果：218（8 位专家 / 114 技能）升级后 `state.seed={applied:1,reason:existing-library}`、专家数不变；
+导出 8 专家 / 114 技能 / 8 列 / 7 模板且无敏感词；导入一条自检技能后公开态可见（114→115）、删掉回 114。
+`npm test` 826（825 通过 / 1 跳过，新增 tests/seed.test.mjs 8 条）、`probe:panel` 103/103、包体 1,525,174 B（余 586 B）。

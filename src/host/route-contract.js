@@ -31,6 +31,7 @@ export function rejectUnknownFields(route, body) {
    只收形状明确的：字段少、没有整对象部分更新。 */
 declareRoute('/task/comment', ['id', 'body', 'author', 'kind', 'action', 'commentId', 'by'])
 declareRoute('/task/checklist', ['id', 'action', 'text', 'itemId', 'done', 'note', 'by'])
+declareRoute('/seed/import', ['mode', 'confirm', 'seed', 'experts', 'skills', 'seedVersion', 'kind'])
 declareRoute('/requirement/review', ['id', 'decision', 'note', 'by', 'operator'])
 declareRoute('/requirement/signoff', ['id', 'action', 'note', 'by', 'override', 'operator'])
 declareRoute('/task/verify-coding', ['id', 'by'])

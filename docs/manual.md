@@ -341,6 +341,38 @@ studio_task_check          { id, itemId, note }         // 清单逐项勾，附
 | 准出被「三条测试线还有缺口」拦住 | 卡的「测试」页签 → 三层测试进度 | 每条线要么补一条**带可执行断言**的用例（单元用 shell 跑单测命令、集成用 http/db、端到端用 browser），要么在抽屉里点「不适用」并写明理由（等价于 `studio_task_test_plan`）。`studio_task_add_cases` 的每一条都可带 `tier`；不写会按断言推断。确实不想要这道闸门时，到「设置 → 列的负责人」关掉「三层测试闸门」（= `config.caseGate.tiers=false`），存量卡就不会被拦 |
 | `npm run shots` 拍出来的图是全白的 | 构建时有没有 console 报错、harness 的 `/react.js` 是否 404 | 工作树的 `web/node_modules` 不全时，假宿主的 React UMD 加载失败 → 面板渲染成空白（`pageerror` 不报）。补齐依赖后重跑；`capture.mjs` 现在会把 console error 也记进错误列表 |
 
+## §8.2 默认专家与技能（种子 seeds/）
+
+**默认值跟着代码走**，不跟着机器走：仓库里 `seeds/` 放的就是「新装一个实例该带哪些专家与技能」。
+
+| 位置 | 内容 |
+| --- | --- |
+| `seeds/experts.json` | 5 位内置专家（产品 / 架构 / 研发 / 测试 / 运营）的名字、人设 prompt、模型、挂的技能。`promptSource` 标明来源：`instance` = 在真实实例上跑过，`code` = 取自 `role-playbooks.js` |
+| `seeds/skills/<name>/SKILL.md` | 10 个与 dsh-studio 强相关的技能（CI、部署验证、探针取证、页面迁移、建卡清单、用例编写、编号迁移、worktree 并行、飞书交付物、GitLab 真机） |
+
+### 什么时候会导入
+
+1. **库是空的**（新装 / 清过库）→ 启动时导入；
+2. **以前播过种、现在 `seedVersion` 升了** → 只补新增项。
+
+**已有内容的实例不会被改**：老库升级上来时按设计**不补种**（否则升级一次就多出几位内置专家），
+只在 `state.seed` 里记一笔 `reason: existing-library`。要加就用下面的「导入种子」。
+
+导入规则：**按 id / name 匹配，已有就跳过**，绝不覆盖你改过的 prompt 与技能正文。
+
+### 导出 / 导入（换机器、给同事复用）
+
+设置 →「数据与备份」→ **导出** / **导入**（对应 `GET /studio-api/seed/export`、`POST /studio-api/seed/import`）。
+
+- 包格式：`{ kind: "dsh-studio-seed", seedVersion, experts, skills, columns, roles, templates }`，与 `seeds/` 同形状，可以互相导；
+- **不含任何密钥**（GitLab token / 飞书 secret / WeKnora apiKey 一律不导出），也不含卡片与评论；
+- 项目只带名字/代号/说明，**不带本机代码目录**（换机器路径必然错，导入后自己填）；
+- 三种策略：`merge`（默认，缺的补、同名跳过）/ `skip` / `replace`（**同名覆盖，必须带 `confirm: "replace"`**）；
+- 技能导入后会立刻物化到 `~/.dsh/skills`，下一个会话就能被 `skill` 工具加载。
+
+> 真机踩过的两个坑（现在都有测试与提示文字）：`config.columns` 与 `config.templates` 都是**以 id / 类型为键的对象**，不是数组；
+> 技能真源是**技能库**（`~/.dsh/skills` + JSON），不是台账里的 `state.skills` —— 只写台账的话界面看不到、下一个会话也加载不到。
+
 ## §8.1 只对脚本 / 工具开放的能力（面板里没有按钮，不是坏了）
 
 有些接口是给自动化用的，故意不做界面 —— 免得每个能力都往单文件产物里塞一份 UI。
