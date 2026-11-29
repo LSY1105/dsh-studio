@@ -27,7 +27,8 @@ const PANE = 'flex min-w-0 flex-col gap-3'
 /* 分区：面板里的一块内容 */
 const SECTION = 'flex min-w-0 flex-col gap-3 rounded-xl border border-separator-border bg-background-primary-default p-4'
 const SECTION_HEAD = 'flex flex-wrap items-start justify-between gap-3'
-const SECTION_TITLE = 'text-title-2-semibold text-text-primary'
+/* 区块标题以前和页面标题同为 20px：两级一样大，读者分不出层级。现在与其它页的 PANEL_HEAD 同一档。 */
+const SECTION_TITLE = 'text-body-2-medium text-text-primary'
 const DESC = 'text-caption-1-regular text-text-tertiary'
 const FIELD = C1
 const LABEL = 'text-caption-1-medium text-text-secondary'
