@@ -7,6 +7,7 @@ import { RELEASE_STATUS_ORDER, RELEASE_STATUS_LABEL, REQ_STATUS_LABEL } from '..
 import { Button, Select, Chip } from '../../boardui/index'
 import { EmptyState } from '../../boardui/empty-state'
 import { PAGE, PANEL, PANEL_HEAD, PANEL_BODY } from './layout.js'
+import { StatCard } from '../../boardui/chart-card'
 
 /* 整页 BoardUI：面板/表单/列表/动作全部走 token + Tailwind（4px 档位），不再写手写类。 */
 /* [&>*]:shrink-0 —— 纵向 flex 默认会压缩子项：内容高于视口时每个分区被压扁，
@@ -18,8 +19,6 @@ const ROW = 'flex min-w-0 flex-wrap items-center gap-2'
 const ACTIONS = 'flex flex-wrap items-center gap-2'
 const LISTROW = 'flex min-w-0 items-start justify-between gap-4 border-b border-separator-border py-3 last:border-b-0'
 const LISTROW_MAIN = 'flex min-w-0 flex-1 flex-col gap-1'
-const STATBOX = 'flex min-w-0 flex-col gap-1 rounded-lg border border-separator-border bg-background-primary-default px-3 py-2'
-const STATVALUE = 'text-title-2-semibold text-text-primary tabular-nums'
 
 export function ReleasesPage({ focusRelease, state, onOpenTask }) {
   const { h, React, api, toast, confirmDialog, promptDialog, tipOf, TextField, CheckField, MdField, currentUser } = client()
@@ -248,12 +247,12 @@ export function ReleasesPage({ focusRelease, state, onOpenTask }) {
             h('span', { className: HINT }, '卡全做完、没阻塞、缺陷关闭、用例没有失败，才算能发')),
           h('div', { className: PANEL_BODY },
             h('div', { className: 'grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6' },
-              h('div', { className: STATBOX }, h('b', { className: STATVALUE }, String(gate?.stats.done ?? 0)), h('span', { className: LABEL }, '已完成卡')),
-              h('div', { className: STATBOX }, h('b', { className: (gate?.stats.open ?? 0) > 0 ? `${STATVALUE} text-text-error-primary` : STATVALUE }, String(gate?.stats.open ?? 0)), h('span', { className: LABEL }, '未完成')),
-              h('div', { className: STATBOX }, h('b', { className: (gate?.stats.blocked ?? 0) > 0 ? `${STATVALUE} text-text-error-primary` : STATVALUE }, String(gate?.stats.blocked ?? 0)), h('span', { className: LABEL }, '阻塞')),
-              h('div', { className: STATBOX }, h('b', { className: (gate?.stats.bugs ?? 0) > 0 ? `${STATVALUE} text-text-error-primary` : STATVALUE }, String(gate?.stats.bugs ?? 0)), h('span', { className: LABEL }, '未结缺陷')),
-              h('div', { className: STATBOX }, h('b', { className: (gate?.stats.failing ?? 0) > 0 ? `${STATVALUE} text-text-error-primary` : STATVALUE }, String(gate?.stats.failing ?? 0)), h('span', { className: LABEL }, '失败用例')),
-              h('div', { className: STATBOX }, h('b', { className: STATVALUE }, String(gate?.stats.artifacts ?? 0)), h('span', { className: LABEL }, '交付物')),
+              h(StatCard, { label: '已完成卡', value: String(gate?.stats.done ?? 0) }),
+              h(StatCard, { label: '未完成', value: String(gate?.stats.open ?? 0), warn: (gate?.stats.open ?? 0) > 0 }),
+              h(StatCard, { label: '阻塞', value: String(gate?.stats.blocked ?? 0), warn: (gate?.stats.blocked ?? 0) > 0 }),
+              h(StatCard, { label: '未结缺陷', value: String(gate?.stats.bugs ?? 0), warn: (gate?.stats.bugs ?? 0) > 0 }),
+              h(StatCard, { label: '失败用例', value: String(gate?.stats.failing ?? 0), warn: (gate?.stats.failing ?? 0) > 0 }),
+              h(StatCard, { label: '交付物', value: String(gate?.stats.artifacts ?? 0) }),
             ),
             (gate?.blockers ?? []).map((line, index) => h('div', { key: `b${index}`, className: 'text-caption-1-regular text-text-error-primary' }, `${line}`)),
             (gate?.warnings ?? []).map((line, index) => h('div', { key: `w${index}`, className: HINT }, `${line}`)),
