@@ -70,7 +70,8 @@
     "gc:sessions": "node tools/gc-sessions.mjs",
     "gc:archive": "node tools/archive-gc.mjs",
     "worktree:gc": "node tools/worktree-gc.mjs",
-    "verify:fence": "node tools/verify-fence.mjs"
+    "verify:fence": "node tools/verify-fence.mjs",
+    "size:report": "node tools/bundle-size.mjs"
   },
   "exports": {
     ".": "./index.js",

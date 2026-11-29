@@ -1096,6 +1096,32 @@ panel-probe ⑦ 用真卡断言「树里的行数 > 文件数（说明目录分�
 ## 构建体积观察线（2026-11-27 调整）
 
 单文件 IIFE `dist/client.js` 的观察线从 1470 kB 抬到 **1490 kB**（实测 1472 kB）。
+
+### 2026-11-30：硬顶抬到 1560 kB，并说清「拆包」到底能不能做
+
+**平台机制先纠正一条**：浏览器半边不是普通模块，而是被 `window.__ModuleLoader__.load({ id, factory })`
+求值的**单个工厂**；factory 里的依赖只能按包名从模块表 `require(...)`（DSH 自带插件都长这样，
+例如 `require("@deepseek-ai/cordis")`），**没有相对路径、也没有 `import()` 分片**。
+所以「超了就分片加载」这条路不存在；真正的出路只有「拆成第二个插件包」或「减重」。
+实测 1522 kB，硬顶随之抬到 **1560 kB**（`web/scripts/guard.mjs`）。
+
+### 怎么量：`npm run size:report`
+
+`tools/bundle-size.mjs` 会临时构建一份带 sourcemap 的产物（不动 `dist/`），用 mappings 把每个字节
+归属到源文件，按来源与分桶打印。2026-11-30 的结果（1,525,076 B）：
+
+| 来源 | 字节 | 占比 |
+| --- | --- | --- |
+| `react/index.js` + `react-dom/...production.min.js` | **340.6 kB** | **22.9%** |
+| 自有源码 `web/src/**` | 589.0 kB | 39.5% |
+| 其中最大单文件：`studio/drawer.js` 117.6 kB、`pages/requirements.js` 60.8 kB、`legacy.js` 60.7 kB | | |
+| `motion-dom` 25.7 kB · `tailwind-merge` 20.0 kB · `react-aria Table` 19.1 kB | 64.8 kB | 4.3% |
+
+**最大的单笔浪费是 React 自己**：宿主本来就把 React 放在模块表里（client builtin 里就有 `React`），
+我们却把它和 react-dom 一起打进产物。要吃掉这 340 kB，得把构建产出改成 loader 的 factory 形态
+（`format: cjs` + `external: ["react","react-dom","react-dom/client"]`，再用一层 shim 包成
+`factory: require => {...}`）。这是一次构建链改动，需要真机验证，单独一批做。
+
 这一轮增加的是**设置项入口与交互闭环**（多维表格镜像 / 缺陷 SLA 与默认验收清单 / 自动重试三件套 /
 shell 默认目录 / 密钥清除 / 乐观锁提示），没有引入新的组件库或第三方依赖。
 

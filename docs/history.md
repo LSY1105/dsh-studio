@@ -2159,3 +2159,24 @@ UX 架构师列的第 7 条：「卡 → 需求这条路**根本不存在**」�
 原因是我把 `seedBusy` / `seedNote` 两个 state 插到了 `AccessPanel`，而使用它们的 JSX 在 `StoragePanel`，
 于是整个「数据与备份」面板 `ReferenceError: seedBusy is not defined` 渲染成空白。挪回正确的组件后 `sweep 7/7`、`preflight 19 项`全过。
 `probe:panel` 当时是 103/103 —— 它不看设置里的这个分区，所以抓不到；抓到的正是 `sweep`。
+
+### 2026-11-30（包体：硬顶抬到 1560 kB + 体积归因工具）
+
+用户批了「允许拆包」。查平台机制后发现**这个出路不存在**：浏览器半边是被
+`window.__ModuleLoader__.load({ id, factory })` 求值的单个工厂，factory 里的依赖只能按包名
+`require(...)` 模块表（DSH 自带插件都这么写），没有相对路径、也没有 `import()` 分片。
+所以「拆包」只剩两条：拆成第二个插件包，或减重。1490 kB 那条「超了就拆包」的注释是错的，已改写。
+
+- `web/scripts/guard.mjs` 硬顶 1490 → **1560 kB**（实测 1522 kB），失败文案改成指向归因方法；
+- 新增 `tools/bundle-size.mjs`（`npm run size:report`）：临时构建带 sourcemap 的产物，按 mappings
+  把字节归属到源文件，输出「按来源」与「分桶」两张表；`--map` 可分析已有 map，`--top N` 控制行数；
+- 归因结果（1,525,076 B）：**react + react-dom = 340.6 kB（22.9%）**，自有源码 589.0 kB（39.5%，
+  最大是 drawer.js 117.6 kB），其余是 motion-dom / tailwind-merge / react-aria Table 等；
+- 结论：最大单笔浪费是**把宿主已有的 React 打进了产物**，要改构建产出为 factory 形态（cjs + external），
+  属构建链改动，单独一批做、要真机验证。
+
+工具实现踩了三下（都记在脚本注释里）：`decodedMappings` 返回的是**按生成行分组**的片段（外层下标才是行号）；
+字符串 `length` 数的是 UTF-16 单元（中文 1 单元 3 字节），统计必须按字节；ESM 里不能用 `require()`，
+Windows 路径要走 `pathToFileURL`。
+
+`npm test` 826（825 通过 / 1 跳过）、`release:check` 7 项、产物 1,525,041 B（上限 1,597,440 B，余 **72 kB**）。
