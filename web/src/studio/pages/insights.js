@@ -81,7 +81,7 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
   /* 第 5 个参数 issue：这张卡点下去要落到「筛好的看板」（逾期/停摆/准出被拦/未挂需求），
      否则点进去等于没点。 */
   const kpi = (label, value, hint, warn, issue) => onOpenBoard === undefined
-    ? h(StatCard, { key: label, label, value: String(value ?? 0), hint, warn: warn === true })
+    ? h(StatCard, { key: label, className: 'h-full', label, value: String(value ?? 0), hint, warn: warn === true })
     : h('div', {
       key: label,
       role: 'button',
@@ -94,7 +94,7 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
         event.preventDefault()
         onOpenBoard()
       },
-    }, h(StatCard, { label, value: String(value ?? 0), hint, warn: warn === true }))
+    }, h(StatCard, { className: 'h-full', label, value: String(value ?? 0), hint, warn: warn === true }))
   const taskRow = (item) => h(TaskRow, {
     key: item.id,
     title: `${item.code || item.id} · ${item.title}`,
