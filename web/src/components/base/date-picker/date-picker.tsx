@@ -8,7 +8,6 @@ import type { RefObject } from "react";
 import { Calendar, Dialog, Popover, useLocale } from "react-aria-components";
 import type { CalendarDate } from "@internationalized/date";
 import { RiCalendarLine } from "@remixicon/react";
-import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@/components/base/buttons/button";
 import {
   DateChipInput,
@@ -151,19 +150,16 @@ export function DatePicker({
               <MonthPanel offset={0} showPrev showNext />
               <div className="flex items-center justify-between pt-3 pe-4 ps-4">
                 <div>
-                  <AnimatePresence>
-                    {pendingValue && (
-                      <motion.div
-                        key="date-summary"
-                        initial={{ opacity: 0, y: -12 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -12 }}
-                        transition={{ duration: 0.25, ease: [0.34, 1.2, 0.64, 1] }}
-                      >
-                        <DateChipInput date={pendingValue} label="Date" onCommit={setPendingValue} />
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                  /* 2026-11-30：原来是 motion 的下滑淡入，为它要背 motion + motion-dom 约 43 kB。
+                     改成一次 CSS 过渡（animation 只在挂载时跑一遍），效果一样。 */
+                  pendingValue ? (
+                    <div
+                      key="date-summary"
+                      style={{ animation: "dsh-fade-down 0.25s cubic-bezier(0.34, 1.2, 0.64, 1)" }}
+                    >
+                      <DateChipInput date={pendingValue} label="Date" onCommit={setPendingValue} />
+                    </div>
+                  ) : null,
                 </div>
                 <div className="flex items-center gap-2">
                   <Button

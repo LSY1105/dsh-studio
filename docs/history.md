@@ -2181,6 +2181,27 @@ Windows 路径要走 `pathToFileURL`。
 
 `npm test` 826（825 通过 / 1 跳过）、`release:check` 7 项、产物 1,525,041 B（上限 1,597,440 B，余 **72 kB**）。
 
+### 2026-11-30（夜里，包体：甩掉 motion，再省 146 kB；缺 key 告警改成基线哨兵）
+
+**motion / motion-dom 是第二个大件**（体积归因里 25.7 + 9.7 + 7.5 kB，实际整包 146 kB）。
+它只为两处动画而存在：轻提示（Notification/Toast）的入场退场与日期选择器里「已选日期」小条的下滑。
+两处都换成 CSS：
+
+- `notification.tsx`：motion.div/AnimatePresence → 普通 div + 一次性 CSS 过渡（opacity/translate/scale/blur），
+  进度条用 `scaleX` 过渡；退场直接卸载（0.18s 淡出没人注意）；`NotificationViewport` 去掉布局动画；
+- `date-picker.tsx`：motion 下滑淡入 → `@keyframes dsh-fade-down`（写进 `index.css`）；
+- 结果：**1,384,016 B → 1,238,305 B（−146 kB）**，距硬顶（1,560 kB）余 **358 kB**；
+  真机验证：`toast-probe` 7/7（含「约 4 秒后自动消失」）、`sweep` 7/7、`probe:panel` 103/103。
+
+**缺 key 的 312 条开发版告警**：查了很久，结论是它们来自 BoardUI 复制进来的组件内部，
+不是我们自己的列表渲染（静态扫 `.map` 只有 1 处误报；运行时给 `React.createElement` 加探针也没抓到）。
+生产构建不打印这些告警。所以改成**基线哨兵**：`tools/visual/warn-baseline.json` 记 312，
+超过就判探针失败（新加的列表没给 key 会被抓住），低于则提示下调基线。
+另外给探针加了 `PROBE_KEY_TRACE=1`（配合 `vite build --minify false` 可打印缺 key 的调用点）与
+`PROBE_WARN_LOG=<path>`（把完整告警与组件栈落盘），下次要追时不用再临时改探针。
+
+`npm test` 826（825 通过 / 1 跳过）、`release:preflight` 全过。
+
 ### 2026-11-30（晚，包体：React 改从宿主模块表取，省 141 kB）
 
 按体积归因，最大一笔是「把宿主已有的 React 打进产物」。落地方式：
