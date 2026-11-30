@@ -295,7 +295,9 @@ try {
   page.on('console', message => {
     if (message.type() !== 'error') return
     const text = message.text()
-    if (/^Warning:/.test(text)) {
+    /* React 开发版把「组件栈」作为紧跟其后的一条 console.error 打出来（以 Check the render method 开头），
+       它和家长告警是一件事，不能当产品错误。 */
+    if (/^Warning:|^Check the render method of/.test(text)) {
       warnings.push(text.slice(0, 2000))
       warningArgs.push(Promise.all(message.args().map(arg => arg.jsonValue().catch(() => ''))).catch(() => []))
       return
