@@ -1,5 +1,66 @@
 # 更新日志
 
+## [0.19.9] — 2026-11-30
+
+### 上下文压缩从「写了代码」变成「真的在压」
+
+0.19.8 里我说「宿主有压缩服务、我们从来没调用」——继续验证后发现**这台机器上根本没有压缩服务**：
+`compaction` 是宿主的**可选**服务，`@deepseek-ai/dsh-web-app` 把实现（`compaction-basic`）标成 `disabled: true`
+交给「宿主平面」打开，而 `dsh web` 的宿主平面没开。所以我们所有闸门都在正确的跳过 —— 看起来就是「代码写好了、从不压缩」。
+
+这一版把它装起来，并且修掉一个只有真机能发现的错：
+
+| 改动 | 说明 |
+| --- | --- |
+| **新** `tools/host-compaction-enable/` | 一个只做一件事的 bundle：把 `compaction-basic`、`tool-result-pruner` 覆盖成 `disabled: false`。`dsh plugin --profile <p> add link:<目录>` 装进 profile 即可 |
+| 闸门改走 `compactNow` | **turn 外**调 `compactIfNeeded` 会报 `compactRegion: no open turn`；`compactNow` 是宿主的手动压缩入口，自己写 `compaction/start`，间隙里也能压。压力门槛不变（85% 警戒 / 97% 溢出） |
+| `compactionAvailability()` + `/agents` 的 `compaction` 字段 | 缺实现时一眼可见（`present:false`），不再静默 |
+| **新** `POST /studio-api/agents/compact {sessionId, force}` | 手动压指定会话：resume → 量压力 → 压 → 释放，返回 `pressure / shadowedTokenCount` |
+
+**turn 内的自动压缩交给宿主自己做**（后端一装就有）；我们的闸门只在 turn 之间补刀。
+
+### 真机实测（192.168.120.218）
+
+| 会话 | 压缩前 | 压掉 |
+| --- | --- | --- |
+| `studio-t-9520dc12-architect` | 416,184 / 1,000,000（41.6%） | **238,104 token** |
+| `studio-t-6e1319a8-expert-73ea5c` | 461,376 / 1,000,000（46.1%） | **257,947 token** |
+
+部署后 dispatcher 日志里 `no open turn` **0 条**。
+
+### 更正上一版的错误口径
+
+0.19.8 的更新日志里写「单会话峰值 46 万 token，远超窗口」——**错了**：`contextWindow` 实测是 **1,000,000**，
+46 万只有 **46%**。判断满没满只能看 `contextPressure` 的比例，不能拿日志字节数或峰值当窗口占用。
+
+### 自己部署的同学请注意
+
+压缩后端**不在插件里**，它在宿主那边。要让 Studio 的自动压缩生效，照 `docs/manual.md §8.2a` 做四步：
+
+```bash
+cp -r <repo>/tools/host-compaction-enable ~/dsh-compaction-enable
+dsh plugin --profile web add link:$HOME/dsh-compaction-enable
+# 确认它进了 dsh.profile.bundles，然后重启
+sudo systemctl restart dsh-web
+curl -s -H "cookie: …" http://<host>:18080/studio-api/agents | jq .compaction
+# → {"present":true,…}
+```
+
+**别把 `@deepseek-ai/dsh-compaction-basic` 直接加进 `bundles`**：它没有 `dsh.bundle`，会被拒绝并跳过
+（`declares no dsh.bundle in its package.json`）—— 我第一次就这么错的。
+
+### 验证
+
+- `npm test` **854 条（853 通过 / 1 跳过）**；`release:check` 7 项；
+- 目标机真机：`release:preflight` **21 项全过**；`compaction.present=true`、失败日志 0 条。
+
+### 已知限制
+
+- 本地 **desktop profile 还没装后端**（要重启桌面 App），那次部署我没动；装法同上。
+- 压缩依赖模型做摘要，会真实花 token；门槛设在 85%，正常一周的派单量下不会频繁触发。
+
+---
+
 ## [0.19.8] — 2026-11-30
 
 ### 上下文到线自动压缩（治「专家执行框跑到 100%」）
