@@ -6,12 +6,12 @@
 
 | 项 | 值 |
 | --- | --- |
-| dsh-studio | `package.json` `version: 0.19.8` |
+| dsh-studio | `package.json` `version: 0.19.9` |
 | DeepSeek Harness | `0.2.2-rc.1`（`dsh --version`） |
 | Node | `v24.22.2`（Linux 目标机）；本机 Windows `v24.19.0` |
 | 目标系统 | Ubuntu 24.04，`dsh web` 监听 `18080`，nginx `:80` 反代并注入 `dsh-auth-*` cookie |
 | 插件安装方式 | npm：`dsh plugin --profile web add @marsken/dsh-studio`；本地开发：`add link:~/dsh-studio`（profile `web`） |
-| 验证范围 | 0.19.8：**上下文自动压缩**（85% 警戒 / 97% 溢出；挂载后、每轮前、每轮后三处检查 + 启动自愈：活会话强压、在推进卡的会话 resume→量→压→释放，最多 5 个）、**派单顺序**（priority→order→createdAt）与卡间依赖 `dependsOn`（#225，拆卡写 order 并串成链）、**需求 RICE 打分**能存进已有需求并在历史留痕（#223）、卡片「代码改动」读不到 git 事实时列出研发自报文件。`npm test` 851 条 / 850 通过 / 1 跳过；`release:check` 7 项；**目标机 218 真机** `release:preflight` 21 项全过；RICE 实测保存后回读 `{reach:5,impact:3,confidence:80,effort:4,score:3}`。0.19.7 及更早见 git 历史。 |
+| 验证范围 | 0.19.9：**压缩后端真的装起来并压过**（`tools/host-compaction-enable/` 覆盖 `compaction-basic` / `tool-result-pruner`；真机压掉 238,104 与 257,947 token）、闸门改走 `compactNow`（turn 外不能调 `compactIfNeeded`，会报 `no open turn`）、`compactionAvailability` + `/agents` 的 `compaction` 字段、新 `POST /agents/compact` 手动压缩入口；更正 0.19.8 关于窗口的错误口径（`contextWindow` 实测 1,000,000，46 万 token 是 46%）。`npm test` 854 / 853 通过 / 1 跳过；`release:check` 7 项；**目标机 218 真机** `release:preflight` 21 项全过、`compaction.present=true`、失败日志 0 条。0.19.8 及更早见 git 历史。 |
 | 兼容声明 | `engines.dsh: ">=0.2.2-rc.1"`、`dsh.compatibility.dshReleases: { "0.2.2-rc.1+": "compatible" }` |
 
 > 结论：只在 **0.2.2-rc.1** 上做过端到端验证。0.2.2 正式版、以及 `<0.2.2` 均未验证。
