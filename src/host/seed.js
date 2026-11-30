@@ -29,7 +29,9 @@ export function loadSeedFiles(dir) {
   const skillsDir = join(dir, 'skills')
   const skills = []
   if (existsSync(skillsDir)) {
-    for (const name of readdirSync(skillsDir).slice(0, 60)) {
+    /* 上限 300：原来是 60，沉淀到 76 个时**静默丢掉后 16 个**（排在前 60 之外的整批消失），
+       害得「专家引用的技能不存在」。教训：这类静默截断必须留足余量 + 有测试盯着「磁盘数 == 加载数」。 */
+    for (const name of readdirSync(skillsDir).sort().slice(0, 300)) {
       const file = join(skillsDir, name, 'SKILL.md')
       if (!existsSync(file)) continue
       try {

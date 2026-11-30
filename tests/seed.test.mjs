@@ -1,7 +1,7 @@
 // 内置种子（seeds/）与种子包导出/导入。
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync as fsReadDirSync } from 'node:fs'
 import test from 'node:test'
 
 import { loadSeedFiles, mergeSeed, seedMode, shouldApplySeed } from '../src/host/seed.js'
@@ -189,5 +189,30 @@ test('全新安装（空库）：一次启动就把 5 位专家 + 全部真实�
     assert.ok(state.seed.applied >= 2, 'seedVersion 应被记下来：' + JSON.stringify(state.seed))
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+import { join as pathJoin } from 'node:path'
+const joinFromSeed = (...parts) => pathJoin(...parts)
+
+test('磁盘上有多少个 SKILL.md，就要加载多少个（防止静默截断）', () => {
+  const readdirSync = fsReadDirSync
+  const dir = joinFromSeed(SEED_DIR, 'skills')
+  const onDisk = readdirSync(dir).filter(name => existsSync(joinFromSeed(dir, name, 'SKILL.md')))
+  const seed = loadSeedFiles(SEED_DIR)
+  assert.equal(seed.skills.length, onDisk.length,
+    `seeds/skills 磁盘 ${onDisk.length} 个、只加载了 ${seed.skills.length} 个 —— 有静默截断（历史上上限写死 60 丢过 16 个）`)
+})
+
+test('沉淀的技能覆盖四个角色位的「通用方法论」（不是只收 dsh-studio 自己的）', () => {
+  const seed = loadSeedFiles(SEED_DIR)
+  const names = seed.skills.map(skill => String(skill.name))
+  const groups = {
+    架构: names.filter(name => name.startsWith('arch-')).length,
+    研发: names.filter(name => name.startsWith('dev-') || name.startsWith('deployed-')).length,
+    产品: names.filter(name => name.startsWith('product-')).length,
+    测试: names.filter(name => name.startsWith('qa-')).length,
+  }
+  for (const [role, count] of Object.entries(groups)) {
+    assert.ok(count >= 4, `${role} 类技能至少 4 个，实际 ${count}：${JSON.stringify(groups)}`)
   }
 })
