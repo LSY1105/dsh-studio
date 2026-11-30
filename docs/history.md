@@ -2356,3 +2356,63 @@ pressure/overflow 触发词、失败不抛、0 token 不写历史、自愈只扫
 `dispatchQueue` 收进 `dispatch-order.js`；`dependsOn/order` 在 `domain.js` 里压成两行。
 
 `npm test` 851（850 通过 / 1 跳过）、`release:check` 7 项。
+
+### 2026-11-30（补：上下文压缩的真实根因是「这台机器没装实现」）
+
+上一轮（0.19.8）我说「宿主有 compaction 服务、我们从来没调用」——**前半句在目标机上是错的**。继续验证时发现：
+
+| 检查 | 结果 |
+| --- | --- |
+| `ctx.get('compaction')`（218 真机，经 `/agents` 状态与手动压接口） | **undefined** |
+| 我们闸门的行为 | 正确地跳过、返回 null —— 所以「代码写好了就是没压」 |
+| `contextWindow`（tokenMeter 实测） | **1,000,000** |
+| 单会话峰值 | 461,376 token → 其实只有 **46%**，不是我之前说的「远超窗口」 |
+
+结论：**压缩实现（`@deepseek-ai/dsh-compaction-basic`）没有挂进 profile**，`compaction` 是可选服务，
+宿主只提供抽象契约。目标机与本地 desktop profile 都缺它，所以两条链路上从来没人压过。
+
+这次的改动（都是「让它不再静默」）：
+
+- `context-runtime.js` 新增 `compactionAvailability(ctx)` → `{ present, hasCompactNow, hasCompactIfNeeded }`；
+  `healContexts` 在缺实现时**直接写明**「这台机器没装上下文压缩实现：长会话会顶满，见 manual §8.2a」并返回 0；
+- `dispatcher.status()` 带上 `compaction` 字段（`/studio-api/agents` 就能查，不必猜）；
+- 新增 `POST /agents/compact { sessionId, force }`：手动压指定会话（resume → 量压力 → 压 → 释放），
+  返回 `mode / pressure / shadowedTokenCount / bytesBefore/After/Saved`；`force=true` 走宿主 `compactNow`
+  （它明确允许低于阈值也压），非 force 走 `compactIfNeeded`；
+- 修掉的错：`force` 一开始也走 `compactIfNeeded('context-overflow')`，宿主会回 null（「没有可压的安全区间」），
+  真机表现为 `compacted:false`；改成 `compactNow` 才是「人主动压」的正确入口。
+
+**尝试挂实现的过程（留档，别重复踩）**：把 `@deepseek-ai/dsh-compaction-basic` 加进 profile 的 `dsh.profile.bundles`
+→ dsh 直接拒绝并跳过：`declares no dsh.bundle in its package.json`（它是**插件**不是 bundle）。
+已回滚该改动（profile 保持原样，只有 `dsh-base` / `dsh-web-app` / `dsh-studio` / `dsh-ontology-studio`）。
+要真正启用，得按宿主的插件挂载方式（`dsh plugin` 或 profile 的插件行）来，不是改 bundles 数组。
+
+测试：`tests/context-runtime.test.mjs` 加 1 条（缺实现时 `compactionAvailability` 三项为 false，且自愈写明原因）。
+
+### 2026-11-30（继续：压缩后端真的装起来了，并压掉 23.8 万 / 25.8 万 token）
+
+按用户「需要」的指示，把压缩后端在 218 上装起来了 —— 但**不是**用「加进 profile.bundles」那条路（会被
+`declares no dsh.bundle` 拒绝），而是做了一个**开关 bundle**：
+
+- `@deepseek-ai/dsh-web-app` 的 `cordis.patch.yml` 里 `compaction-basic` / `tool-result-pruner` 是 `disabled: true`，
+  按设计交给「宿主平面」打开，而 `dsh web` 的宿主平面没开 —— 这才是 `ctx.get('compaction')` 为 undefined 的原因；
+- 新建 `tools/host-compaction-enable/`（`package.json` 声明 `dsh.bundle` + `cordis.patch.yml` 把两行覆盖成 `disabled: false`），
+  `dsh plugin --profile web add link:~/dsh-compaction-enable`，重启 `dsh-web`；
+- 结果：`/studio-api/agents` 的 `compaction` 变成 `{present:true,hasCompactNow:true,hasCompactIfNeeded:true}`。
+
+**第二个真机教训**：闸门在 **turn 外面**调用，用 `compactIfNeeded` 会报
+`compactRegion: no open turn — automatic compaction events must be enclosed in a turn`。
+所以 `compactTight` 统一改成走 `compactNow`（宿主的手动压缩入口，自己写 `compaction/start` 标记），
+压力门槛仍按 85% / 97% 判，避免白花摘要调用；**turn 内的自动压缩由宿主自己做**（后端一装就有）。
+
+**真机实测（218）**：
+
+| 会话 | 压缩前压力 | 压掉 |
+| --- | --- | --- |
+| `studio-t-9520dc12-architect` | 416,184 / 1,000,000（41.6%） | **238,104 token** |
+| `studio-t-6e1319a8-expert-73ea5c` | 461,376 / 1,000,000（46.1%） | **257,947 token** |
+
+部署后 dispatcher 日志里「失败」条目 0 条（`no open turn` 不再出现）。
+
+文档：`manual.md §8.2a` 补上「装实现」的完整实测步骤（含第一次踩的 `declares no dsh.bundle` 坑）。
+测试：`tests/context-runtime.test.mjs` 的假 compaction 改成 `compactNow` 语义（并断言 `runMaintenance` 传了）。

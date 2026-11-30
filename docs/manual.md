@@ -375,14 +375,55 @@ studio_task_check          { id, itemId, note }         // 清单逐项勾，附
 
 ### §8.2a 专家会话的上下文顶到 100%
 
-**症状**：卡片一直在跑但每轮都像在原地；会话日志里 `turn/end reason` 反复是上下文超限；效能页 `peak` 很早就是几十万 token。
+**第一步永远是查「这台机器有没有装压缩实现」** —— `compaction` 是宿主的**可选服务**，没装实现时它整个不存在，
+我们所有闸门都会正确地跳过（不报错、也不压），看起来就是「代码写好了却从不压缩」。
 
-**现在的行为**（2026-11-30 起）：平台会在三个点自动压缩 —— 会话刚挂上时、每轮开工前、每轮结束后；
-另外**每次服务启动 8 秒后**会扫一遍：活着的会话压力到线就压，在推进的卡的老会话会 resume 起来压完再释放。
-阈值：85% 用普通压力触发，97% 以上按「已溢出」触发。压缩结果会写进卡历史（`上下文 92.3% · 已到窗口上限：压缩了 120000 token 的历史`）。
+```bash
+# 有没有实现：present=false 就是没装（2026-11-30 的 218 与本地 desktop 都是 false）
+curl -s -H "cookie: …" http://<host>:18080/studio-api/agents | jq .compaction
 
-**看不到压缩发生时先查**：① 自动派单是不是关着（`设置 → 派单`，关着根本不派单，自然不会压缩）；
-② 卡是不是都在「已完成」（启动自愈只扫在推进的卡）；③ 宿主有没有 `compaction` 服务（部署里缺这条时会跳过并写日志）。
+# 手动压一个会话（resume → 量压力 → 压 → 释放），看得到压没压、压掉多少 token
+curl -s -X POST -H 'content-type: application/json' -H "cookie: …" \
+  -d '{"sessionId":"studio-t-xxx-dev","force":true}' http://<host>:18080/studio-api/agents/compact
+```
+
+#### 装实现（实测通过的做法，2026-11-30 在 218 上跑过）
+
+`@deepseek-ai/dsh-web-app` 的 patch 把 `compaction-basic` / `tool-result-pruner` 写成 `disabled: true`，
+按设计交给「宿主平面」打开 —— 但 `dsh web` 的宿主平面没开。所以要用一个**自己的 bundle** 把这两行覆盖回来：
+
+```bash
+# 1) 复制仓库里的开关 bundle（内容见 tools/host-compaction-enable/）
+cp -r tools/host-compaction-enable ~/dsh-compaction-enable
+
+# 2) 装进 profile（link 到本地目录，不经过 npm）
+dsh plugin --profile web add link:$HOME/dsh-compaction-enable
+
+# 3) 确认它进了 bundles（dsh plugin add 通常会自动加；没加就手动补进 dsh.profile.bundles）
+cat ~/.dsh/profiles/web/package.json | grep -A8 bundles
+
+# 4) 重启并复核
+sudo systemctl restart dsh-web
+curl -s -H "cookie: …" http://<host>:18080/studio-api/agents | jq .compaction
+# → {"present":true,"hasCompactNow":true,"hasCompactIfNeeded":true}
+```
+
+**别把它当普通包加进 `bundles` 就完事**：`@deepseek-ai/dsh-compaction-basic` 自己没有 `dsh.bundle`，
+直接加进 bundles 会被 dsh 跳过并报 `declares no dsh.bundle in its package.json`（我第一次就是这么错的，已回滚）。
+
+#### 装完之后的行为
+
+- **turn 内的自动压缩由宿主自己做**（token 计量越过后端阈值就压），这是「会话跑长了会不会爆」的真正防线；
+- 我们的闸门（挂载后 / 每轮前 / 每轮后 / 启动自愈）在 **turn 外**，只能用 `compactNow`；
+  用 `compactIfNeeded` 会报 `compactRegion: no open turn`（真机踩过），所以代码里统一走 `compactNow`；
+- 启动自愈把「在推进的卡」的老会话 resume → 量 → 压 → 释放（最多 5 个），结果写进卡历史。
+
+真机实测（218）：`studio-t-9520dc12-architect` 压掉 **238,104** token，`studio-t-6e1319a8-expert-73ea5c` 压掉 **257,947** token。
+
+#### 两个数字别互相冒充
+
+`tokenMeter` 报的 `contextWindow` 在目标机上是 **1,000,000**，所以「峰值 46 万 token」是 **46%**，不是「远超窗口」。
+判断满没满只看 `contextPressure` 的比例（85% 警戒 / 97% 溢出）。
 
 ## §8.1 只对脚本 / 工具开放的能力（面板里没有按钮，不是坏了）
 

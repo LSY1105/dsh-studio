@@ -72,6 +72,7 @@ import { configureTaskRoutes, handleTaskRoute } from './src/host/routes/tasks.js
 import { configureRequirementRoutes, handleRequirementRoute } from './src/host/routes/requirements.js'
 import { configureReleasesRoutes, handleReleasesRoute } from './src/host/routes/releases.js'
 import { configureAgentsRoutes, handleAgentsRoute } from './src/host/routes/agents.js'
+import { compactStoredSession, dispatcherDeps } from './src/host/context-runtime.js'
 import { configureCodingRoutes, handleCodingRoute } from './src/host/routes/coding.js'
 import { isSkillName, sanitizeSkill, sanitizeSkills, skillFromMarkdown, skillMarkdown } from './src/host/skill-shape.js'
 import { configureToolHost, registerTools } from './src/host/tools.js'
@@ -2602,7 +2603,7 @@ export function apply(ctx) {
   gitlabRequest,
   gitlabMergeRequestDetail, applyConfig, autoVerifyCoding, ensureWorktree, mergeMergeRequest, publicState, publishMergeGate, readJsonBody, removeWorktree, recordAudit, sendJson, serviceOf, upsertById, workProjectOf,
   deleteProjectFolder: (store, projectId) => deleteProjectFolder(store, projectId, larkJson) })
-    configureAgentsRoutes({ publicState, readJsonBody, sendJson, getDispatcher: () => activeDispatcher })
+    configureAgentsRoutes({ publicState, readJsonBody, sendJson, getDispatcher: () => activeDispatcher, compactSession: (id, options) => { if (activeDispatcher === undefined) throw new Error('dispatcher not available yet'); return compactStoredSession(dispatcherDeps(activeDispatcher), id, options) } })
     configureConnectRoutes({ mirrorCardsToBitable, applyConfig, installedPackages, publicState, readJsonBody, resolvePackageName, runPluginCli, sendJson, upsertById, getSyncTimer: () => syncTimer })
     configureAdminRoutes({ applyConfig, checkToolAccess, getSkills: () => activeSkills, getWorkspaceRegistry: () => ctx.get?.('workspaceRegistry'), operatorFromSessionId, operatorOf, publicState, readJsonBody, sendJson })
     configureSkillsRoutes({ isSkillName, readJsonBody, sendJson, skillFromMarkdown, skillFromZip, skillsRoot, getSkills: () => activeSkills })
