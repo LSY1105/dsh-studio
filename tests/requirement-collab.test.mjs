@@ -111,3 +111,30 @@ test('#117 文档工具能把 PRD 正文写进 requirement.docs', async () => {
     assert.match(String(requirement.docs[0].content ?? ''), /要解决的问题/)
   })
 })
+test('issue #223：更新已有需求时 pool（RICE）不能静默丢弃', () => withStore(async ({ store }) => {
+  const created = await saveRequirement(store, { title: '（自检）RICE 打分', description: '初版', by: '产品' })
+  const before = store.snapshot().requirements.find(item => item.id === created.id)
+  assert.equal(before.pool.score, 0, '新建时没给打分就是 0')
+
+  // 带 pool 更新：以前返回「已保存」但库里还是 0（pool 不在更新白名单里）
+  await saveRequirement(store, {
+    id: created.id,
+    /* impact 上限是 3（RICE 口径），写 4 会被夹成 3 —— 用合法值验「写进去了」 */
+    pool: { reach: 5, impact: 3, confidence: 85, effort: 4 },
+    by: '产品',
+  })
+  const after = store.snapshot().requirements.find(item => item.id === created.id)
+  assert.equal(after.pool.reach, 5)
+  assert.equal(after.pool.impact, 3)
+  assert.ok(after.pool.score > 0, 'RICE 分应该算出来，不是 0')
+
+  // 再保存别的字段（不带 pool）：打分不能被清空
+  await saveRequirement(store, { id: created.id, title: '（自检）RICE 打分改名', by: '产品' })
+  const kept = store.snapshot().requirements.find(item => item.id === created.id)
+  assert.equal(kept.title, '（自检）RICE 打分改名')
+  assert.equal(kept.pool.reach, 5, '不带 pool 的保存不许把打分清掉')
+
+  // 变更历史里要能看到这次打分（issue #116 的口径：改了要留痕）
+  const history = (kept.history ?? []).map(row => String(row.field ?? ''))
+  assert.ok(history.includes('RICE 打分'), '历史里应该有一条 RICE 打分变更：' + history.join(','))
+}))

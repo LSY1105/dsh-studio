@@ -1232,8 +1232,7 @@ async function createTask(store, input) {
   const type = patch.type ?? 'requirement'
   // 建卡时按模板铺一张验收清单：这一行活到底要交什么，一开始就写清楚。
   const template = store.snapshot().config.templates[type] ?? []
-  // 澄清卡另补一条「先检索历史」（提示词是软约束，清单项才是准出闸门认的，REQ-2026-001 / p3）；
-  // 这里是建卡唯一入口（API /task/create、studio_task_create、需求拆卡）；GitLab 导入那条路在 integrations.js 另接。
+  // 澄清卡另补一条「先检索历史」；这是建卡唯一入口（API / 工具 / 拆卡），GitLab 导入那条在 integrations.js。
   const seeded = withClarifyHistoryItem(patch.checklist ?? template.map((text, index) => ({ id: `c${index + 1}`, text, done: false, by: '', at: 0, note: '' })), initialStatus)
   const requirementId = patch.requirementId ?? ''
   // 需求只查一次：编号、领域继承、基线都要用它。
@@ -1241,7 +1240,6 @@ async function createTask(store, input) {
     ? undefined
     : store.snapshot().requirements.find(entry => entry.id === requirementId)
   const requirementCode = String(requirementRecord?.code ?? '').trim()
-  // 卡片的业务领域默认跟随所属需求：泳道按角色位派单时靠它挑对应领域专家。
   const inheritedDomain = (() => {
     const own = String(patch.domain ?? '').trim()
     if (own !== '') return own
@@ -1259,6 +1257,7 @@ async function createTask(store, input) {
     code: nextCodeForTask(store.snapshot().tasks, { requirementId, requirementCode, type }),
     requirementId,
     pointId: patch.pointId ?? '',
+    ...(patch.dependsOn !== undefined ? { dependsOn: patch.dependsOn } : {}), ...(patch.order !== undefined ? { order: patch.order } : {}),
     releaseId: patch.releaseId ?? '',
     reqBaseline: baseline === null ? null : { version: baseline.version, at: baseline.at, title: baseline.title },
     worktree: null,

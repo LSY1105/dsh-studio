@@ -53,7 +53,7 @@ export async function splitRequirement(store, input, createTask) {
   }
 
   const created = []
-  for (const point of uncovered) {
+  for (const [index, point] of uncovered.entries()) {
     const checklist = checklistFromAcceptance(point.acceptance)
     const task = await createTask(store, {
       title: `${point.id} ${point.title}`.slice(0, 200),
@@ -67,6 +67,10 @@ export async function splitRequirement(store, input, createTask) {
       requirement: point.description ?? point.title,
       // 卡的验收清单 = 这个功能点的验收条件；没写才退回按类型的通用模板
       checklist: checklist.length > 0 ? checklist : undefined,
+      /* 顺序与依赖（issue #225）：拆出来的卡按功能点顺序排，并且 p2 等 p1 完成才派；
+         以前没有依赖表达，tick 又按数组顺序（新卡在最前）→ 第一个派的是最后那张报告卡。 */
+      order: index,
+      ...(created.length > 0 ? { dependsOn: [String(created[created.length - 1].id)] } : {}),
     })
     created.push(task)
   }

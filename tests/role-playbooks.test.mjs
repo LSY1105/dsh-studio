@@ -123,3 +123,26 @@ test('拆卡闸门：显式关掉 requireAcceptance 时允许拆（存量需求�
   const result = await splitRequirement(store, { id: 'req-1' }, async (_store, input) => ({ id: 't-1', ...input }))
   assert.equal(result.created.length, 1)
 })
+test('issue #225：拆卡按功能点顺序写 order，并把后一张挂在前一张上', async () => {
+  const requirement = {
+    ...baseRequirement([{ id: 'a1', text: '能拉到' }]),
+    status: 'active',
+    points: [
+      { id: 'p1', title: '拉取', acceptance: [{ id: 'a1', text: '能拉到' }] },
+      { id: 'p2', title: '映射', acceptance: [{ id: 'a2', text: '字段对得上' }] },
+      { id: 'p3', title: '报告', acceptance: [{ id: 'a3', text: '三类明细都有' }] },
+    ],
+  }
+  const store = fakeStore(requirement)
+  const seen = []
+  await splitRequirement(store, { id: 'req-1' }, async (_store, input) => {
+    const task = { id: 't-' + input.pointId, ...input }
+    seen.push(task)
+    return task
+  })
+  assert.equal(seen.length, 3)
+  assert.deepEqual(seen.map(item => item.order), [0, 1, 2], 'order 按功能点顺序递增')
+  assert.deepEqual(seen[0].dependsOn ?? [], [], '第一张没有前置')
+  assert.deepEqual(seen[1].dependsOn, ['t-p1'], 'p2 等 p1')
+  assert.deepEqual(seen[2].dependsOn, ['t-p2'], 'p3 等 p2')
+})

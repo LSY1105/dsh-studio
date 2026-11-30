@@ -1765,6 +1765,9 @@ export function normalizePatch(input, roles = ROLE_IDS) {
     else patch.status = status
   }
   if (input.blocked !== undefined) patch.blocked = input.blocked === true
+  /* 卡间依赖与排序权重（issue #225）：以前没有依赖表达，拆完卡会先派最后那张报告卡。 */
+  if (input.dependsOn !== undefined) patch.dependsOn = (Array.isArray(input.dependsOn) ? input.dependsOn : []).map(id => String(id ?? '').trim().slice(0, 40)).filter(id => id !== '').slice(0, 20)
+  if (input.order !== undefined) patch.order = Number.isFinite(Number(input.order)) ? Number(input.order) : 0
   if (input.priority !== undefined) {
     const priority = String(input.priority)
     if (!PRIORITIES.includes(priority)) throw new Error(`unknown priority ${priority}`)

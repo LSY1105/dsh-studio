@@ -2329,3 +2329,30 @@ pressure/overflow 触发词、失败不抛、0 token 不写历史、自愈只扫
   的内部字段），候选为空，压了 0 个；卡已挪回「已完成」。
 
 > 顺带记一个运维事实：`agents.enabled=false` 时**根本不会派单**，所以「上下文满」只会出现在开过自动派单的实例上。
+
+### 2026-11-30（GitHub issues #223 / #225）
+
+**#223 `studio_requirement_save(pool=…)` 对已有需求静默丢弃**：`saveRequirement` 更新分支的字段白名单里没有
+`pool`，也没有像 `points` 那样单独判一句，于是算完 `draft.pool` 却从不赋值 —— 工具返回「已保存」，库里 RICE 仍是全 0，
+需求闸门那条「还没做需求池打分」永远消不掉。
+
+- 照 `points` 的写法补一句 `if (input.pool !== undefined) existing.pool = draft.pool`；
+- 快照与变更历史也带上 `pool`（改打分要留痕，issue #116 的口径）；
+- 测试：`tests/requirement-collab.test.mjs` 加一条（带 pool 更新 → 分数写进去；再保存别的字段 → 打分不被清空；历史里有「RICE 打分」）。
+
+**#225 拆完卡第一个派的是最后一张**：`tick()` 直接遍历 `state.tasks`，而新卡是 `unshift` 到数组前面的，
+于是整条需求按 p7→…→p1 倒序派；`priority` 只出现在提示词里，对派单顺序零影响；卡之间也没有依赖表达。
+
+- 新增 `src/host/dispatch-order.js`：`orderedTasks` 按 **priority → order → createdAt → id** 排；
+  `waitingFor` 判前置卡是否都完成；`dispatchQueue(holder, tasks)` 一步给出可派队列并给在等的卡记一次原因；
+- `dispatcher.tick()` 改用 `dispatchQueue`，前置没完成的卡**排队而不是阻塞**（阻塞语义留给真问题）；
+- `domain.taskPatch` 接受 `dependsOn` / `order`；`index.createTask` 落这两个字段；
+- `split.js` 拆卡时按功能点写 `order: index`，并把后一张挂在前一张上（p2 等 p1、p3 等 p2）；
+- `studio_task_update` 暴露 `dependsOn`（agent 也能表达「等前置卡」）；
+- 测试：`tests/dispatch-order.test.mjs` 6 条（含「unshift 进来的 p7..p1 也能按顺序派」）+ `role-playbooks` 里 1 条（拆卡写 order/dependsOn）。
+
+两条闸门都撞了行数棘轮（`dispatcher.js` / `domain.js` / `index.js` 都在 2000/2700 边缘），
+处理方式是**把逻辑搬进模块**而不是抬棘轮：`guardContext` 方法删掉、调用点直接用 `compactTight(dispatcherDeps(this), …)`；
+`dispatchQueue` 收进 `dispatch-order.js`；`dependsOn/order` 在 `domain.js` 里压成两行。
+
+`npm test` 851（850 通过 / 1 跳过）、`release:check` 7 项。
