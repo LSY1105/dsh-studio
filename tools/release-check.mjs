@@ -16,6 +16,8 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
+import { studioCookie } from './lib/studio-auth.mjs'
+import { probeHasCount, probeSkipReason } from './lib/probe-output.mjs'
 
 const problems = []
 const notes = []
@@ -127,18 +129,64 @@ if (wantProbes) {
     /* panel-probe 是真浏览器挂真 client.js、逐页断言并把 /studio-api 反代到 STUDIO_BASE：
        2026-11-26 就是它（手工跑）抓出抽屉里 statusLabelOf 未定义导致整页崩，而 npm test 与
        verify:pages 全绿。它自带清理、跑完删自己造的数据，所以发版前固定跑一遍。 */
-    const probes = ['tools/visual/pages-probe.mjs', 'tools/visual/toast-probe.mjs', 'tools/visual/drawer-probe.mjs', 'tools/visual/cases-probe.mjs', 'tools/visual/tiers-probe.mjs', 'tools/visual/a11y-probe.mjs', 'tools/visual/empty-state-probe.mjs', 'tools/visual/facts-probe.mjs', 'tools/visual/login-probe.mjs', 'tools/visual/panel-probe.mjs']
+    const probes = ['tools/visual/pages-probe.mjs', 'tools/visual/toast-probe.mjs', 'tools/visual/drawer-probe.mjs', 'tools/visual/cases-probe.mjs', 'tools/visual/tiers-probe.mjs', 'tools/visual/a11y-probe.mjs', 'tools/visual/empty-state-probe.mjs', 'tools/visual/facts-probe.mjs', 'tools/visual/login-probe.mjs', 'tools/visual/fields-probe.mjs', 'tools/visual/panel-probe.mjs']
     /* 真机功能巡检。2026-11-23 的教训：假宿主夹具数据太简单，
        「设置页四个面板 PANE is not defined」这种崩只有真数据才暴露，
        而它一路过了 npm test、verify:pages，发到目标机才被 verify:sweep 抓到。
        所以发版前固定跑这几支（都要 STUDIO_TOKEN，缺失时本函数已经提前拒了）。 */
     const realHostProbes = ['tools/visual/smoke.mjs', 'tools/visual/sweep.mjs']
     probes.push(...realHostProbes)
-    for (const probe of probes) {
+    /* 验收纪律（2026-11-29 验收测试工程师评审 + 11-30 落地）：**跳过不许当通过**。
+       以前没装 puppeteer / 没 Chrome 时探针打印「跳过」并 exit 0，门禁当绿的；
+       只凭 exit 0 也不算证据 —— 必须打印出可核对的通过计数。
+       确需放行某次跳过：PROBE_ALLOW_SKIP=1，并在 PR 里写清原因。 */
+    /* 判据在 tools/lib/probe-output.mjs（有单测），这里只调用。 */
+    const allowSkip = String(process.env.PROBE_ALLOW_SKIP ?? '') === '1'
+    /* ⑦ 真卡 diff 以前默认不跑：STUDIO_DIFF_CARD 没人设，等于「声称验过但没验」。
+       这里自动从 /state 挑一张有 worktree 的卡，把标题片段喂给 panel-probe。 */
+    let diffCard = String(process.env.STUDIO_DIFF_CARD ?? '').trim()
+    if (diffCard === '') {
       try {
-        const out = execFileSync(process.execPath, [probe], { encoding: 'utf8', env: process.env })
+        const base = String(process.env.STUDIO_BASE ?? '').trim()
+        const token = String(process.env.STUDIO_TOKEN ?? '').trim()
+        const cookie = await studioCookie(base, token)
+        const payload = await (await fetch(base + '/studio-api/state', { headers: { cookie } })).json()
+        const OPEN = new Set(['dev', 'review', 'test', 'accept'])
+        const candidates = (payload?.state?.tasks ?? [])
+          .filter(task => task?.worktree !== null && task?.worktree !== undefined)
+          /* 优先真在推进的卡：已完成的卡在目标机上看不到，挑了也点不开。 */
+          .sort((a, b) => Number(OPEN.has(b.status)) - Number(OPEN.has(a.status)))
+          .slice(0, 12)
+        for (const task of candidates) {
+          const res = await fetch(base + '/studio-api/task/diff', {
+            method: 'POST',
+            headers: { cookie, 'content-type': 'application/json' },
+            body: JSON.stringify({ id: task.id }),
+          })
+          const diff = await res.json().catch(() => ({}))
+          const files = diff?.files ?? diff?.diff?.files ?? []
+          if (Array.isArray(files) && files.length > 0 && OPEN.has(task.status)) {
+            diffCard = String(task.code ?? '').trim() !== '' ? String(task.code).trim() : String(task.title ?? '').slice(0, 10)
+            notes.push(`⑦ 真卡 diff 用：${task.code || task.id}（${files.length} 个文件 · ${task.status}）`)
+            break
+          }
+        }
+        /* 没有「在推进且 diff 非空」的卡：**明示未覆盖**（不拦发版，也不假装验过）。 */
+        if (diffCard === '') notes.push('⚠ 未覆盖 ⑦ 真卡逐文件 diff：目标机没有「开发中/待评审/待测试/待验收且 diff 非空」的卡（要覆盖就先造一张）')
+      } catch (error) {
+        problems.push(`挑真卡失败（⑦ diff 没法验）：${String(error?.message ?? error).slice(0, 120)}`)
+      }
+    }
+    for (const probe of probes) {
+      const name = probe.split('/').pop()
+      const env = probe.endsWith('panel-probe.mjs') && diffCard !== '' ? { ...process.env, STUDIO_DIFF_CARD: diffCard } : process.env
+      try {
+        const out = execFileSync(process.execPath, [probe], { encoding: 'utf8', env })
         const last = out.trim().split('\n').pop() ?? ''
-        notes.push(`${probe.split('/').pop()} — ${last}`)
+        notes.push(`${name} — ${last}`)
+        const skip = probeSkipReason(out)
+        if (skip !== null && !allowSkip) problems.push(`${name} 报告了「${skip}」—— 跳过不许当通过（装上依赖或改判据；确需放行设 PROBE_ALLOW_SKIP=1 并写清原因）`)
+        if (!probeHasCount(out)) problems.push(`${name} 没有输出可核对的通过计数（只凭 exit 0 不算证据）`)
       } catch (error) {
         const out = String(error.stdout ?? '')
         const last = out.trim().split('\n').filter(Boolean).slice(-2).join(' | ')

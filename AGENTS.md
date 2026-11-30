@@ -120,7 +120,14 @@ STUDIO_TOKEN=$(sudo journalctl -u dsh-web -n 50 | grep -o 'token=[A-Za-z0-9_-]*'
     **它跑之前会临时停用自动派单、结束恢复**：目标机开着派单器时，探针造的卡会被接走（改状态、写播报、abort 会话），
     同一套判据会时红时绿（2026-11-27 在 218 上「子卡」「拖拽」「需求交付」轮流红）。`tools/e2e-loop.mjs` 同样处理。
 
-    **它已经挂在 `npm run release:preflight` 的 `--probes` 里**（发版前固定跑，99 项）：只手工跑等于没跑——
+    **它已经挂在 `npm run release:preflight` 的 `--probes` 里**（发版前固定跑，**21 项**）：只手工跑等于没跑——
+
+    2026-11-30 起发版自检加了两条验收纪律（判据在 `tools/lib/probe-output.mjs`，有单测）：
+    ① 探针输出出现行首「跳过：/skip:」**直接判红**（确需放行设 `PROBE_ALLOW_SKIP=1` 并写清原因）——
+    以前没装 puppeteer / 没 Chrome 时探针 exit 0，门禁当绿的；② **必须打印可核对的通过计数**，只凭 exit 0 不算证据。
+    ③ `fields-probe` 也进了清单；④ panel-probe 的「⑦ 真卡逐文件 diff」会从 `/state` 自动挑一张
+    「开发中/待评审/待测试/待验收且 `/task/diff` 非空」的卡喂 `STUDIO_DIFF_CARD` —— 没有这样的卡时**明示未覆盖**，
+    不假装通过也不拦发版。
     2026-11-26 的「抽屉里 statusLabelOf 未定义、整页渲染失败」就是它抓到的，而 `npm test` 与 `verify:pages` 全绿。
 ## 4.5 需求澄清（比代码更靠前的一道门）
 

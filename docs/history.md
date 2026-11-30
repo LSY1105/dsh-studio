@@ -2224,3 +2224,25 @@ Windows 路径要走 `pathToFileURL`。
 
 `npm test` 826（825 通过 / 1 跳过）、`release:preflight` 19 项（panel 103/103、sweep 7/7、login 9/9）、
 包体 1,383,951 B（上限 1,597,440 B，余 **213 kB**）。
+
+### 2026-11-30（发版自检 B1：跳过判红、计数证据、真卡 diff 自动喂）
+
+验收测试工程师早就指出：探针「跳过」时 exit 0，门禁当绿的；只凭 exit 0 也不算证据。这轮补上。
+
+- 新增 `tools/lib/probe-output.mjs`（`probeSkipReason` / `probeHasCount`，纯函数，**有单测** `tests/probe-output.test.mjs`）；
+- `release-check` 现在：**行首「跳过：/skip:」直接判红**（`PROBE_ALLOW_SKIP=1` 显式放行）、
+  **必须打印可核对的通过计数**（覆盖全部真实尾巴：`全部通过（N 项）`、`N/M 通过`、`用例库探针通过（N 项）`、
+  `空数据巡检通过：N 项`、`无障碍巡检通过`、smoke 的 `"ok": true`）；
+- `fields-probe` 进 preflight（计划里的 `fence-probe.mjs` 其实**不存在**，没有就不写进清单）；preflight 19 → **21 项**；
+- panel-probe 的「⑦ 真卡逐文件 diff」不再靠人设 `STUDIO_DIFF_CARD`：自检会从 `/state` 逐张问 `/task/diff`，
+  挑一张「在推进且 diff 非空」的卡喂进去；没有这样的卡时**明示未覆盖**（不假装通过，也不拦发版）。
+
+过程中踩的两个坑：
+1. 挑卡只按 `worktree` 字段挑会撞上 worktree 已被删的卡（目标机上一批 `/tmp` 残留），⑦ 必然红 —— 改成问 `/task/diff`；
+2. 卡片上显示的标题是**截断过的**，用标题片段 `includes` 匹配不到 —— 改用卡号。
+
+顺带：`npm test` 829（828 通过 / 1 跳过）。
+
+**减重这轮到此为止**：试过机械抽重复长字符串（估算只省 1.7 kB，而且第一次跑就因为「常量声明里也含那个字面量」
+把三个文件改坏、靠 `git checkout --` 还原）。再往下要动结构（换掉 react-aria 的 Table / Tree、或拆模块），
+风险明显大于收益；当前距硬顶余 358 kB，够用。
