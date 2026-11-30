@@ -9,7 +9,7 @@ import { stripQuotedCode } from './mention-note.js'
 import { handoffBlock } from './handoff.js'
 import { planLine, testPlanSummary } from './test-plan.js'
 import { COLLABORATION_BRIEF, rolePlaybookFor } from './role-playbooks.js'
-import { compactTight, dispatcherDeps, healContexts } from './context-runtime.js'
+import { compactTight, compactionAvailability, dispatcherDeps, healContexts } from './context-runtime.js'
 import { dispatchQueue } from './dispatch-order.js'
 import { emitEvent } from './events.js'
 import { loadTeamMemory, teamMemoryBlock } from './team-memory.js'
@@ -611,6 +611,8 @@ export class Dispatcher {
 
   /** Ring-buffer one diagnostic line. */
   note(line) {
+    /* 同一条连续重复只记一次：启动自愈会被两个入口各叫一次，否则日志里成对出现。 */
+    if (String(this.log[0]?.line ?? '') === String(line).slice(0, 400)) return
     this.log.unshift({ at: Date.now(), line: String(line).slice(0, 400) })
     if (this.log.length > 40) this.log.length = 40
   }
@@ -844,6 +846,7 @@ export class Dispatcher {
       deliveryVia: this.deliveryVia,
       instance: INSTANCE_ID,
       lock: dispatchLockInfo(this.store),
+      compaction: compactionAvailability(this.ctx),
       log: this.log.slice(0, 20),
     }
   }

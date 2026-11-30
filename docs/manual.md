@@ -375,14 +375,30 @@ studio_task_check          { id, itemId, note }         // 清单逐项勾，附
 
 ### §8.2a 专家会话的上下文顶到 100%
 
-**症状**：卡片一直在跑但每轮都像在原地；会话日志里 `turn/end reason` 反复是上下文超限；效能页 `peak` 很早就是几十万 token。
+**第一步永远是查「这台机器有没有装压缩实现」** —— `compaction` 是宿主的**可选服务**，没装实现时它整个不存在，
+我们所有闸门都会正确地跳过（不报错、也不压），看起来就是「代码写好了却从不压缩」。
 
-**现在的行为**（2026-11-30 起）：平台会在三个点自动压缩 —— 会话刚挂上时、每轮开工前、每轮结束后；
-另外**每次服务启动 8 秒后**会扫一遍：活着的会话压力到线就压，在推进的卡的老会话会 resume 起来压完再释放。
-阈值：85% 用普通压力触发，97% 以上按「已溢出」触发。压缩结果会写进卡历史（`上下文 92.3% · 已到窗口上限：压缩了 120000 token 的历史`）。
+```bash
+# 有没有实现：present=false 就是没装（2026-11-30 的 218 与本地 desktop 都是 false）
+curl -s -H "cookie: …" http://<host>:18080/studio-api/agents | jq .compaction
 
-**看不到压缩发生时先查**：① 自动派单是不是关着（`设置 → 派单`，关着根本不派单，自然不会压缩）；
-② 卡是不是都在「已完成」（启动自愈只扫在推进的卡）；③ 宿主有没有 `compaction` 服务（部署里缺这条时会跳过并写日志）。
+# 手动压一个会话（resume → 量压力 → 压 → 释放），看得到压没压、省了多少
+curl -s -X POST -H 'content-type: application/json' -H 'cookie: …' \
+  -d '{"sessionId":"studio-t-xxx-dev","force":true}' http://<host>:18080/studio-api/agents/compact
+```
+
+**症状**：卡片一直在跑但每轮都像在原地；会话日志里 `turn/end reason` 反复是上下文超限。
+
+**装了实现之后的行为**：85% 警戒、97% 算溢出；会话刚挂上 / 每轮开工前 / 每轮结束后各查一次；
+服务启动 8 秒后自愈（活着的会话到线就压；在推进的卡的老会话 resume→量→压→释放，最多 5 个）。
+压缩结果写进卡历史：`上下文 92.3% · 已到窗口上限：压缩了 120000 token 的历史`。
+
+**注意两个数字别互相冒充**：`tokenMeter` 报的 `contextWindow` 在目标机上是 **1,000,000**，
+所以「峰值 46 万 token」是 **46%**，不是「远超窗口」。判断满没满只看 `contextPressure` 的比例。
+
+**怎么装实现**：`@deepseek-ai/dsh-compaction-basic` 是**插件**（package.json 里没有 `dsh.bundle`），
+**不能**塞进 profile 的 `dsh.profile.bundles`（dsh 会 `declares no dsh.bundle` 并跳过）。
+要走宿主的插件挂载方式（`dsh plugin --profile <name> …` 或 profile 的插件行）。
 
 ## §8.1 只对脚本 / 工具开放的能力（面板里没有按钮，不是坏了）
 

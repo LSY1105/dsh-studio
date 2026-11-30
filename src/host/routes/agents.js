@@ -1,12 +1,13 @@
 import { ISOLATION_MODES, SANDBOX_MODES } from '../domain.js'
 import { effectiveSandbox, sanitizeEscalation } from '../escalation.js'
 import { rejectUnknownFields } from '../route-contract.js'
-const INJECTED = ["getDispatcher","publicState","readJsonBody","sendJson"]
+const INJECTED = ["compactSession","getDispatcher","publicState","readJsonBody","sendJson"]
 let host = {
   getDispatcher: () => undefined,
   publicState: () => {},
   readJsonBody: () => {},
   sendJson: () => {},
+  compactSession: async () => { throw new Error('compactSession not wired') },
 }
 /** 派单运行态、策略与手动起停。宿主能力由 configureAgentsRoutes() 注入。 */
 export function configureAgentsRoutes(services) {
@@ -83,6 +84,19 @@ if (method === 'POST' && route === '/agents/chat') {
     workdir: String(body.workdir ?? ''),
   })
   host.sendJson(res, 200, { ok: true, ...started })
+  return true
+}
+if (method === 'POST' && route === '/agents/compact') {
+  /* 手动压一个会话（历史遗留的「满上下文」不用等下次派单）：resume → 量 → 压 → 释放，
+     返回压缩前后体积，压没压是量出来的。 */
+  const body = await host.readJsonBody(req)
+  rejectUnknownFields('/agents/compact', body)
+  try {
+    const result = await host.compactSession(String(body.sessionId ?? '').trim(), { force: body.force === true })
+    host.sendJson(res, 200, { ok: true, ...result })
+  } catch (error) {
+    host.sendJson(res, 400, { ok: false, error: String(error?.message ?? error).slice(0, 300) })
+  }
   return true
 }
 if (method === 'POST' && route === '/agents/stop') {

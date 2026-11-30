@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-import { compactTight, dispatcherDeps, healContexts } from '../src/host/context-runtime.js'
+import { compactStoredSession, compactTight, compactionAvailability, dispatcherDeps, healContexts } from '../src/host/context-runtime.js'
 
 const makeCtx = ({ ratio = 0.5, compactionResult = { shadowedTokenCount: 42_000, summary: [{ type: 'text' }] }, compactionThrows = false } = {}) => {
   const calls = []
@@ -174,4 +174,62 @@ test('启动自愈②：没有 resume 能力时安全跳过', async () => {
     note: () => {},
   })
   assert.equal(healed, 0)
+})
+test('手动压历史会话：resume → 压 → 释放，并报出体积变化', async () => {
+  const calls = []
+  const disposed = []
+  const ctx = {
+    get: name => {
+      if (name === 'tokenMeter') return { contextPressure: () => ({ pressureTokens: 99_000, contextWindow: 100_000 }) }
+      if (name === 'compaction') {
+        return {
+          compactIfNeeded: async (agentContext, trigger) => {
+            calls.push({ session: agentContext.session?.id, trigger })
+            return { shadowedTokenCount: 88_000, summary: [{ type: 'text' }] }
+          },
+          /* 手动压缩走 compactNow（宿主允许低于阈值也压） */
+          compactNow: async agentContext => {
+            calls.push({ session: agentContext.session?.id, trigger: 'manual' })
+            return { shadowedTokenCount: 88_000, summary: [{ type: 'text' }] }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  const result = await compactStoredSession({
+    ctx,
+    note: () => {},
+    modelFor: () => ({ provider: 'acme', model: 'flash' }),
+    resumeSession: async sessionId => ({ agent: { session: { id: sessionId } }, dispose: async () => { disposed.push(sessionId) } }),
+    sessionBytes: () => 1_450_000,
+  }, 'studio-t-big', { force: true })
+
+  assert.equal(result.sessionId, 'studio-t-big')
+  assert.equal(result.compacted, true)
+  assert.equal(result.shadowedTokenCount, 88_000)
+  assert.deepEqual(disposed, ['studio-t-big'], '压完必须释放会话')
+  assert.equal(calls[0].trigger, 'manual', 'force 走 compactNow（手动）')
+  assert.equal(result.bytesBefore, 1_450_000)
+  assert.equal(result.mode, 'compactNow')
+})
+
+test('手动压历史会话：resume 失败要给出可读原因，不吞异常', async () => {
+  await assert.rejects(
+    compactStoredSession({ ctx: { get: () => undefined }, resumeSession: async () => { throw new Error('session not found') } }, 'nope'),
+    /resume nope 失败.*session not found/,
+  )
+  await assert.rejects(compactStoredSession({ ctx: {} }, ''), /sessionId is required/)
+  await assert.rejects(compactStoredSession({ ctx: {} }, 'x'), /没有 agents.resume/)
+})
+test('话清楚「这台机器有没有压缩实现」：缺了要能被看见，而不是静默跳过', async () => {
+  assert.deepEqual(compactionAvailability({ get: () => undefined }), { present: false, hasCompactNow: false, hasCompactIfNeeded: false })
+  const full = { get: name => name === 'compaction' ? { compactNow: () => {}, compactIfNeeded: () => {} } : undefined }
+  assert.deepEqual(compactionAvailability(full), { present: true, hasCompactNow: true, hasCompactIfNeeded: true })
+
+  // 缺实现时自愈直接返回 0，并留下一条能查的说明（真机上就是这种情况：profile 没挂压缩实现）
+  const notes = []
+  const healed = await healContexts({ ctx: { get: () => undefined, agents: { list: () => [] } }, note: text => notes.push(text) })
+  assert.equal(healed, 0)
+  assert.ok(notes.some(text => /没装上下文压缩实现/.test(text)), '应该说明缺实现：' + notes.join(' | '))
 })
