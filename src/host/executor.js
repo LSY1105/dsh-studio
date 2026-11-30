@@ -612,6 +612,7 @@ export async function saveRequirement(store, input) {
       links: JSON.stringify(item.links ?? {}),
       discovery: JSON.stringify(item.discovery ?? {}),
       dependsOn: JSON.stringify(item.dependsOn ?? []),
+      pool: JSON.stringify(item.pool ?? {}),
       questions: JSON.stringify((item.questions ?? []).map(question => [question.text, question.status, question.answer])),
     })
     const before = snapshotOf(existing)
@@ -626,13 +627,17 @@ export async function saveRequirement(store, input) {
     }
     // 功能点是需求的骨架：显式给了才覆盖，避免别的保存动作把矩阵清空。
     if (input.points !== undefined) existing.points = draft.points
+    /* RICE 需求池打分（issue #223）：以前 `pool` 既不在上面的白名单、也没有像 points 这样单独判一句，
+       于是 `studio_requirement_save(id, pool=…)` 算完 draft.pool 却**从不赋值** —— 返回「已保存」，
+       库里仍是全 0，需求闸门上那条「还没做需求池打分」永远消不掉。 */
+    if (input.pool !== undefined) existing.pool = draft.pool
     if (existing.code.length === 0) existing.code = nextRequirementCode(state.requirements)
     /* 逐字段写 history：from → to，by 用调用方给的名字（工具现在也传 by 了）。 */
     const after = snapshotOf(existing)
     const clipped = value => (String(value ?? '').length > 300 ? `${String(value).slice(0, 300)}…` : String(value ?? ''))
-    const fieldLabel = { points: '功能点', links: '文档链接', discovery: '澄清三问', dependsOn: '依赖', title: '标题', description: '需求明细' }
+    const fieldLabel = { points: '功能点', links: '文档链接', discovery: '澄清三问', dependsOn: '依赖', pool: 'RICE 打分', title: '标题', description: '需求明细' }
     const historyRows = []
-    for (const key of ['title', 'description', 'points', 'links', 'discovery', 'dependsOn']) {
+    for (const key of ['title', 'description', 'points', 'links', 'discovery', 'dependsOn', 'pool']) {
       if (before[key] === after[key]) continue
       historyRows.push({ at: Date.now(), by: String(input.by ?? input.operator ?? '').trim().slice(0, 60) || '人', field: fieldLabel[key] ?? key, from: clipped(before[key]), to: clipped(after[key]) })
     }
