@@ -12,8 +12,9 @@ const makeCtx = ({ ratio = 0.5, compactionResult = { shadowedTokenCount: 42_000,
       if (name === 'tokenMeter') return { contextPressure: () => ({ pressureTokens: Math.round(ratio * 100_000), contextWindow: 100_000 }) }
       if (name === 'compaction') {
         return {
-          compactIfNeeded: async (agentContext, trigger, signal) => {
-            calls.push({ trigger, session: agentContext.session?.id, options: agentContext.options, hasSignal: signal !== undefined })
+          /* 闸门在 turn 外面调用，只能用 compactNow；compactIfNeeded 会报「no open turn」。 */
+          compactNow: async (agentContext, signal) => {
+            calls.push({ trigger: 'compactNow', session: agentContext.session?.id, options: agentContext.options, hasSignal: signal !== undefined, hasMaintenance: typeof agentContext.runMaintenance === 'function' })
             if (compactionThrows) throw new Error('boom')
             return compactionResult
           },
@@ -56,7 +57,8 @@ test('85% 以上用 pressure 触发，并写进卡历史', async () => {
   const result = await compactTight(d, { session: { id: 's1' } }, { taskId: 't-1' })
   assert.ok(result !== null)
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].trigger, 'pressure')
+  assert.equal(calls[0].trigger, 'compactNow', '闸门走 compactNow（外面没有 turn）')
+  assert.equal(calls[0].hasMaintenance, true, 'compactNow 需要 runMaintenance')
   assert.equal(calls[0].options.provider, 'acme', '要把模型选择传给宿主，实现才压得动')
   assert.match(notes[0], /90%/)
   assert.equal(history.length, 1)
@@ -65,9 +67,10 @@ test('85% 以上用 pressure 触发，并写进卡历史', async () => {
 
 test('97% 以上算溢出，用 context-overflow；压缩失败不抛', async () => {
   const { ctx, calls } = makeCtx({ ratio: 1.02 })
-  const { deps: d } = deps(ctx)
+  const { deps: d, notes } = deps(ctx)
   await compactTight(d, { session: { id: 's1' } }, undefined)
-  assert.equal(calls[0].trigger, 'context-overflow')
+  assert.equal(calls[0].trigger, 'compactNow')
+  assert.match(notes[0] ?? '', /已到窗口上限/)
 
   const broken = makeCtx({ ratio: 0.99, compactionThrows: true })
   const bundle = deps(broken.ctx)
@@ -98,7 +101,7 @@ test('启动自愈：只扫 studio- 会话，且强制用 context-overflow', asy
   const healed = await healContexts(d)
   assert.equal(healed, 2, '两个 studio- 会话被压；人类会话不碰')
   assert.deepEqual(calls.map(call => call.session).sort(), ['studio-chat-x', 'studio-t-1-dev'])
-  assert.ok(calls.every(call => call.trigger === 'context-overflow'))
+  assert.ok(calls.every(call => call.trigger === 'compactNow'))
 })
 
 test('dispatcherDeps：把 ctx / note / modelFor / appendHistory 打包给 runtime', () => {
@@ -130,8 +133,8 @@ test('启动自愈②：没有活会话时，resume 在推进的卡的会话、�
       if (name === 'tokenMeter') return { contextPressure: () => ({ pressureTokens: 99_000, contextWindow: 100_000 }) }
       if (name === 'compaction') {
         return {
-          compactIfNeeded: async (agentContext, trigger) => {
-            calls.push({ session: agentContext.session?.id, trigger })
+          compactNow: async agentContext => {
+            calls.push({ session: agentContext.session?.id, trigger: 'compactNow' })
             return { shadowedTokenCount: 12_000, summary: [{ type: 'text' }] }
           },
         }
@@ -163,7 +166,7 @@ test('启动自愈②：没有活会话时，resume 在推进的卡的会话、�
   assert.deepEqual(resumes, ['studio-t-dev-dev'], '已完成卡的会话不 resume（省一次模型调用）')
   assert.deepEqual(disposed, ['studio-t-dev-dev'], '压完要释放，别把会话挂在内存里')
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].trigger, 'context-overflow', '99% 属于溢出，用 overflow 触发')
+  assert.equal(calls[0].trigger, 'compactNow', '步骤②也走 compactNow')
 })
 
 test('启动自愈②：没有 resume 能力时安全跳过', async () => {

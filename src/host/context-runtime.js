@@ -29,12 +29,16 @@ export async function compactTight(deps, agent, info, { force = false } = {}) {
     ratio = contextRatio(pressure?.pressureTokens, pressure?.contextWindow)
   } catch { /* 量不到就不猜 */ }
   if (ratio === null) deps.note?.(`上下文自愈：量不到 ${session.id} 的压力（宿主没有 tokenMeter？），跳过`)
-  const trigger = force === true ? 'context-overflow' : compactionTriggerFor(ratio)
+  const trigger = force === true ? 'manual' : compactionTriggerFor(ratio)
   if (trigger === null) return null
+  /* 真机教训（2026-11-30）：`compactIfNeeded`（自动压缩）**必须在 turn 内**调用，我们在外面调只会拿到
+     `compactRegion: no open turn` —— 派单间隙（挂载后 / 每轮前 / 每轮后 / 启动自愈）都不在 turn 里。
+     所以这里统一走 `compactNow`（宿主的「手动压缩」入口，自己写 compaction/start 标记），
+     压力门槛仍由上面的 ratio 决定，免得白花一次摘要调用。turn 内的自动压缩由宿主自己做（后端一装就有）。 */
   const options = deps.modelFor?.(agent?.expert ?? {}) ?? {}
   let result = null
   try {
-    result = await compaction.compactIfNeeded({ session, options }, trigger, new AbortController().signal)
+    result = await compaction.compactNow({ session, options, runMaintenance: task => task(new AbortController().signal) }, new AbortController().signal)
   } catch (error) {
     deps.note?.(`上下文压缩失败（${trigger}）：${String(error?.message ?? error).slice(0, 120)}`)
     return null

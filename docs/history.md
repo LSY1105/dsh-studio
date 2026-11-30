@@ -2388,3 +2388,31 @@ pressure/overflow 触发词、失败不抛、0 token 不写历史、自愈只扫
 要真正启用，得按宿主的插件挂载方式（`dsh plugin` 或 profile 的插件行）来，不是改 bundles 数组。
 
 测试：`tests/context-runtime.test.mjs` 加 1 条（缺实现时 `compactionAvailability` 三项为 false，且自愈写明原因）。
+
+### 2026-11-30（继续：压缩后端真的装起来了，并压掉 23.8 万 / 25.8 万 token）
+
+按用户「需要」的指示，把压缩后端在 218 上装起来了 —— 但**不是**用「加进 profile.bundles」那条路（会被
+`declares no dsh.bundle` 拒绝），而是做了一个**开关 bundle**：
+
+- `@deepseek-ai/dsh-web-app` 的 `cordis.patch.yml` 里 `compaction-basic` / `tool-result-pruner` 是 `disabled: true`，
+  按设计交给「宿主平面」打开，而 `dsh web` 的宿主平面没开 —— 这才是 `ctx.get('compaction')` 为 undefined 的原因；
+- 新建 `tools/host-compaction-enable/`（`package.json` 声明 `dsh.bundle` + `cordis.patch.yml` 把两行覆盖成 `disabled: false`），
+  `dsh plugin --profile web add link:~/dsh-compaction-enable`，重启 `dsh-web`；
+- 结果：`/studio-api/agents` 的 `compaction` 变成 `{present:true,hasCompactNow:true,hasCompactIfNeeded:true}`。
+
+**第二个真机教训**：闸门在 **turn 外面**调用，用 `compactIfNeeded` 会报
+`compactRegion: no open turn — automatic compaction events must be enclosed in a turn`。
+所以 `compactTight` 统一改成走 `compactNow`（宿主的手动压缩入口，自己写 `compaction/start` 标记），
+压力门槛仍按 85% / 97% 判，避免白花摘要调用；**turn 内的自动压缩由宿主自己做**（后端一装就有）。
+
+**真机实测（218）**：
+
+| 会话 | 压缩前压力 | 压掉 |
+| --- | --- | --- |
+| `studio-t-9520dc12-architect` | 416,184 / 1,000,000（41.6%） | **238,104 token** |
+| `studio-t-6e1319a8-expert-73ea5c` | 461,376 / 1,000,000（46.1%） | **257,947 token** |
+
+部署后 dispatcher 日志里「失败」条目 0 条（`no open turn` 不再出现）。
+
+文档：`manual.md §8.2a` 补上「装实现」的完整实测步骤（含第一次踩的 `declares no dsh.bundle` 坑）。
+测试：`tests/context-runtime.test.mjs` 的假 compaction 改成 `compactNow` 语义（并断言 `runMaintenance` 传了）。

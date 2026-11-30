@@ -1,0 +1,11 @@
+{
+  "name": "dsh-compaction-enable",
+  "version": "0.0.1",
+  "private": true,
+  "description": "打开宿主的上下文压缩后端（compaction-basic / tool-result-pruner）—— dsh-web-app 层把它们 disabled: true，交给「宿主平面」开，但 dsh web 的宿主平面没开。",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

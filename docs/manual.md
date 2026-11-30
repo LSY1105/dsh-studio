@@ -382,23 +382,48 @@ studio_task_check          { id, itemId, note }         // 清单逐项勾，附
 # 有没有实现：present=false 就是没装（2026-11-30 的 218 与本地 desktop 都是 false）
 curl -s -H "cookie: …" http://<host>:18080/studio-api/agents | jq .compaction
 
-# 手动压一个会话（resume → 量压力 → 压 → 释放），看得到压没压、省了多少
-curl -s -X POST -H 'content-type: application/json' -H 'cookie: …' \
+# 手动压一个会话（resume → 量压力 → 压 → 释放），看得到压没压、压掉多少 token
+curl -s -X POST -H 'content-type: application/json' -H "cookie: …" \
   -d '{"sessionId":"studio-t-xxx-dev","force":true}' http://<host>:18080/studio-api/agents/compact
 ```
 
-**症状**：卡片一直在跑但每轮都像在原地；会话日志里 `turn/end reason` 反复是上下文超限。
+#### 装实现（实测通过的做法，2026-11-30 在 218 上跑过）
 
-**装了实现之后的行为**：85% 警戒、97% 算溢出；会话刚挂上 / 每轮开工前 / 每轮结束后各查一次；
-服务启动 8 秒后自愈（活着的会话到线就压；在推进的卡的老会话 resume→量→压→释放，最多 5 个）。
-压缩结果写进卡历史：`上下文 92.3% · 已到窗口上限：压缩了 120000 token 的历史`。
+`@deepseek-ai/dsh-web-app` 的 patch 把 `compaction-basic` / `tool-result-pruner` 写成 `disabled: true`，
+按设计交给「宿主平面」打开 —— 但 `dsh web` 的宿主平面没开。所以要用一个**自己的 bundle** 把这两行覆盖回来：
 
-**注意两个数字别互相冒充**：`tokenMeter` 报的 `contextWindow` 在目标机上是 **1,000,000**，
-所以「峰值 46 万 token」是 **46%**，不是「远超窗口」。判断满没满只看 `contextPressure` 的比例。
+```bash
+# 1) 复制仓库里的开关 bundle（内容见 tools/host-compaction-enable/）
+cp -r tools/host-compaction-enable ~/dsh-compaction-enable
 
-**怎么装实现**：`@deepseek-ai/dsh-compaction-basic` 是**插件**（package.json 里没有 `dsh.bundle`），
-**不能**塞进 profile 的 `dsh.profile.bundles`（dsh 会 `declares no dsh.bundle` 并跳过）。
-要走宿主的插件挂载方式（`dsh plugin --profile <name> …` 或 profile 的插件行）。
+# 2) 装进 profile（link 到本地目录，不经过 npm）
+dsh plugin --profile web add link:$HOME/dsh-compaction-enable
+
+# 3) 确认它进了 bundles（dsh plugin add 通常会自动加；没加就手动补进 dsh.profile.bundles）
+cat ~/.dsh/profiles/web/package.json | grep -A8 bundles
+
+# 4) 重启并复核
+sudo systemctl restart dsh-web
+curl -s -H "cookie: …" http://<host>:18080/studio-api/agents | jq .compaction
+# → {"present":true,"hasCompactNow":true,"hasCompactIfNeeded":true}
+```
+
+**别把它当普通包加进 `bundles` 就完事**：`@deepseek-ai/dsh-compaction-basic` 自己没有 `dsh.bundle`，
+直接加进 bundles 会被 dsh 跳过并报 `declares no dsh.bundle in its package.json`（我第一次就是这么错的，已回滚）。
+
+#### 装完之后的行为
+
+- **turn 内的自动压缩由宿主自己做**（token 计量越过后端阈值就压），这是「会话跑长了会不会爆」的真正防线；
+- 我们的闸门（挂载后 / 每轮前 / 每轮后 / 启动自愈）在 **turn 外**，只能用 `compactNow`；
+  用 `compactIfNeeded` 会报 `compactRegion: no open turn`（真机踩过），所以代码里统一走 `compactNow`；
+- 启动自愈把「在推进的卡」的老会话 resume → 量 → 压 → 释放（最多 5 个），结果写进卡历史。
+
+真机实测（218）：`studio-t-9520dc12-architect` 压掉 **238,104** token，`studio-t-6e1319a8-expert-73ea5c` 压掉 **257,947** token。
+
+#### 两个数字别互相冒充
+
+`tokenMeter` 报的 `contextWindow` 在目标机上是 **1,000,000**，所以「峰值 46 万 token」是 **46%**，不是「远超窗口」。
+判断满没满只看 `contextPressure` 的比例（85% 警戒 / 97% 溢出）。
 
 ## §8.1 只对脚本 / 工具开放的能力（面板里没有按钮，不是坏了）
 
