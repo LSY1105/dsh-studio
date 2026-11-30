@@ -348,7 +348,7 @@ studio_task_check          { id, itemId, note }         // 清单逐项勾，附
 | 位置 | 内容 |
 | --- | --- |
 | `seeds/experts.json` | 5 位内置专家（产品 / 架构 / 研发 / 测试 / 运营）的名字、人设 prompt、模型、挂的技能。`promptSource` 标明来源：`instance` = 在真实实例上跑过，`code` = 取自 `role-playbooks.js` |
-| `seeds/skills/<name>/SKILL.md` | 10 个与 dsh-studio 强相关的技能（CI、部署验证、探针取证、页面迁移、建卡清单、用例编写、编号迁移、worktree 并行、飞书交付物、GitLab 真机） |
+| `seeds/skills/<name>/SKILL.md` | **36 个真实在用的专家技能**（257 kB）：dsh-studio 自身的 CI / 部署验证 / 探针取证 / 页面迁移 / 建卡清单 / 用例编写 / 编号迁移 / worktree 并行，四棒接棒手册（产品澄清、方案评审、研发自验、测试复验、验收收口），以及飞书交付物 / GitLab / WeKnora / workspace 分组等集成。**业务专用的一次性技能不收**（它们对别的团队没用） |
 
 ### 什么时候会导入
 
@@ -464,7 +464,22 @@ curl -s -H "cookie: …" http://<host>:18080/studio-api/agents | jq .compaction
 > 2026-11-27 之前，项目筛选只作用于负载/质量/成本，其它几项恒为全公司 —— 因此同一时间点
 > 「切项目前后」的这些数会不一样，那是修正，不是数据变了。
 
-### §8.3 部署之后探针全红？先重新取 token
+### §8.2b 装完怎么确认技能真的进来了（新机器上跑一次）
+
+```bash
+# 1) 磁盘上有多少个技能：全新安装应 >= 36
+ls ~/.dsh/skills | wc -l
+
+# 2) 台账里和磁盘一致（state.skills 的条数）
+curl -s -H "cookie: …" http://<host>:18080/studio-api/state | jq ".state.skills | length"
+
+# 3) 每位专家挂了哪些技能
+curl -s -H "cookie: …" http://<host>:18080/studio-api/state | jq ".state.config.experts[] | {name, skills}"
+```
+
+老库重启时只补**新增**技能，同名的**不覆盖**（用户改过的不许被种子冲掉）；判据在 `src/host/seed.js`：
+`state.seed.applied < seedVersion` 才跑，所以沉淀了新技能就要把 `seeds/experts.json` 的 `seedVersion` 加一。
+## §8.3 部署之后探针全红？先重新取 token
 
 `tools/deploy.mjs` 会重启 `dsh-web`，**重启会轮换登录 token**。拿部署前那份 token 跑
 `release:preflight` / `smoke` / `probe:panel`，会自动登录失败、页面停在登录态，

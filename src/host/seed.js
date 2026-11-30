@@ -45,17 +45,30 @@ export function loadSeedFiles(dir) {
   }
 }
 
-/** 要不要跑种子。
- *  **只在两种情况下跑**：① 库是空的（新装/清库）；② 以前播过种、现在种子版本升了。
- *  已有内容却从没播过种的实例（例如一直在用的老库）**不补**——升级一次就多出几位内置专家，
- *  那不是用户要的；要加就显式用「导入种子包」或设置里的恢复按钮。 */
-export function shouldApplySeed(state, seed) {
-  if (seed === null) return false
+/** 这次启动该不该播种，以及播到什么程度。
+ *
+ *  - 'full'   ：库是空的（新装 / 清库）→ 专家 + 技能全播；或以前播过种、现在种子版本升了；
+ *  - 'skills' ：**库里有东西、但从没播过种**的老实例 → **只补技能，不塞专家**。
+ *               为什么不塞专家：升级一次突然多出 5 位内置专家不是用户要的，技能则是纯知识、只增不改名；
+ *               判据更保守：同名技能一律跳过（mergeSeed 的 merge 模式），用户改过的不会被冲掉。
+ *  - null     ：不用播。
+ *
+ *  2026-11-30：用户要求「别的用户装了插件就能直接用专家与对应技能」，而他自己两台机器上库都不空，
+ *  所以补了 'skills' 这一档 —— 以前这两种情况都被判成「不播」，沉淀了也传不过去。 */
+export function seedMode(state, seed) {
+  if (seed === null) return null
   const applied = Number(state?.seed?.applied) || 0
   const seeded = applied > 0
   const empty = (state?.experts ?? []).length === 0 && (state?.skills ?? []).length === 0
-  if (!seeded && !empty) return false
-  return applied < Number(seed.seedVersion)
+  const newer = applied < Number(seed.seedVersion)
+  if (!newer) return null
+  if (seeded || empty) return 'full'
+  return 'skills'
+}
+
+/** 兼容旧签名的布尔版（路由与测试还在用）。 */
+export function shouldApplySeed(state, seed) {
+  return seedMode(state, seed) !== null
 }
 
 /**
@@ -112,16 +125,12 @@ export async function applySeedAtBoot({ store, skills, seedDir, log = () => {} }
   const expertsNow = Array.isArray(state?.config?.experts) ? state.config.experts : []
   const skillsNow = typeof skills?.list === "function" ? skills.list() : (Array.isArray(state?.skills) ? state.skills : [])
   const current = { experts: expertsNow, skills: skillsNow, seed: state?.seed ?? null }
-  if (!shouldApplySeed(current, seed)) {
-    const hasContent = expertsNow.length > 0 || skillsNow.length > 0
-    if (hasContent && (Number(state?.seed?.applied) || 0) === 0) {
-      /* 老库：已有专家/技能但从没播过种 —— 记下「按设计不补」，免得每次启动都重新判断。 */
-      await store.mutate(draft => { draft.seed = { applied: seed.seedVersion, at: Date.now(), names: [], reason: "existing-library" } })
-      log("[dsh-studio] 库里已有专家/技能，按设计不导入内置种子（要加请用导入种子包）")
-    }
-    return { ok: true, skipped: "already-applied" }
-  }
-  const merged = mergeSeed(current, seed, { mode: "merge" })
+  /* 三档：空库/播种过 → 全播；老库（有内容但没播过种）→ 只补技能；其余不播。 */
+  const mode = seedMode(current, seed)
+  if (mode === null) return { ok: true, skipped: "already-applied" }
+  /* 老库只补技能：技能是知识（同名跳过、只增不改），专家不塞 —— 突然多 5 位内置专家不是用户要的。 */
+  const seedForMerge = mode === "skills" ? { ...seed, experts: [] } : seed
+  const merged = mergeSeed(current, seedForMerge, { mode: "merge" })
   await store.mutate(draft => {
     draft.config.experts = merged.experts
     draft.seed = merged.seed
@@ -130,6 +139,6 @@ export async function applySeedAtBoot({ store, skills, seedDir, log = () => {} }
     await skills.mutate(draft => { draft.skills = merged.skills })
     if (merged.added > 0) await skills.syncAll().catch(() => {})
   }
-  log(`[dsh-studio] 内置种子：新增 ${merged.added} 项，跳过 ${merged.skipped} 项`)
+  log(`[dsh-studio] 内置种子（${mode === "skills" ? "老库只补技能" : "全新安装全播"}）：新增 ${merged.added} 项，跳过 ${merged.skipped} 项`)
   return { ok: true, added: merged.added, updated: merged.updated, skipped: merged.skipped }
 }
