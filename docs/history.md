@@ -2246,3 +2246,23 @@ Windows 路径要走 `pathToFileURL`。
 **减重这轮到此为止**：试过机械抽重复长字符串（估算只省 1.7 kB，而且第一次跑就因为「常量声明里也含那个字面量」
 把三个文件改坏、靠 `git checkout --` 还原）。再往下要动结构（换掉 react-aria 的 Table / Tree、或拆模块），
 风险明显大于收益；当前距硬顶余 358 kB，够用。
+
+### 2026-11-30（把 ⑦ 真卡 diff 真正覆盖上：造了一张自检载体卡）
+
+B1 落地后 ⑦ 一直显示「未覆盖」——218 上 17 张有 worktree 的卡全是已完成状态，没有「在推进且 diff 非空」的卡。
+
+在目标机上造的载体：
+
+- 服务器建自检仓库 `/tmp/studio-wt-test/selftest-repo`（`master`，含 `src/math.js`、`src/util.js`、`README.md`）；
+- 建项目「自检仓库（⑦ 真卡 diff）」（`repoPath` 指向上面的仓库）；
+- 建需求 `REQ-2026-012` + 卡 `DEV-001`「[自检] ⑦ 真卡 diff 覆盖用卡（勿动）」，停在**开发中**；
+- 用 `/task/worktree` 建 worktree，在 worktree 里改 `src/math.js`、新增 `src/strings.js` 与 `SELFTEST.md` 并提交，登记执行记录；`/task/diff` 返回 3 个文件。
+
+修掉的两个探针侧问题：
+
+1. 挑卡曾用**卡号**，而探针自己造的卡也叫 `DEV-001` → panel-probe 先点到探针卡（没 worktree），⑦ 全红；改成用**标题片段**；
+2. 告警基线原来**写死在代码里**（312，改 JSON 不生效）→ 改成运行时读 `tools/visual/warn-baseline.json`；
+   打开 ⑦ 的 diff 树会多 3 条开发版告警，基线随之上调到 **315**。
+
+结果：`release:preflight` **21 项全过**，panel-probe **111/111**（含 ⑦ 全部 8 条断言）。
+载体维护写进 `manual.md §9.1`：别拖到已完成、别删 worktree。

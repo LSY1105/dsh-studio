@@ -166,7 +166,8 @@ if (wantProbes) {
           const diff = await res.json().catch(() => ({}))
           const files = diff?.files ?? diff?.diff?.files ?? []
           if (Array.isArray(files) && files.length > 0 && OPEN.has(task.status)) {
-            diffCard = String(task.code ?? '').trim() !== '' ? String(task.code).trim() : String(task.title ?? '').slice(0, 10)
+            /* 不能用卡号：探针自己造的卡也叫 DEV-001，panel-probe 会先点到它。用标题片段（前 12 字）。 */
+            diffCard = String(task.title ?? '').slice(0, 12).trim()
             notes.push(`⑦ 真卡 diff 用：${task.code || task.id}（${files.length} 个文件 · ${task.status}）`)
             break
           }

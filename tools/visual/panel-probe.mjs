@@ -1610,7 +1610,15 @@ try {
 }
 
 const failed = rows.filter(row => row.ok !== true)
-const KEY_WARN_BASELINE = 312
+/* 基线从 tools/visual/warn-baseline.json 读（改基线不用改代码，读不到退回 315）。 */
+const KEY_WARN_BASELINE = (() => {
+  try {
+    const file = new URL('./warn-baseline.json', import.meta.url)
+    return Number(JSON.parse(readFileSync(file, 'utf8')).keyWarnings) || 315
+  } catch {
+    return 315
+  }
+})()
 if (warnings.length > 0) {
   /* 把 React 给的组件栈归一下类：打印「哪个组件出现几次」，比看 312 行原文有用。 */
   const resolved = await Promise.all(warningArgs)
