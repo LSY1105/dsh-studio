@@ -1647,7 +1647,28 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                 h(Button, { variant: 'secondary', size: 'sm', onClick: () => void loadDiff() }, '读取代码改动'),
                 h('span', { className: HINT }, '从卡的 worktree（或项目代码目录）读分支相对基线的改动'))
             }
-            if (String(diffView.skipped ?? '') !== '') return h(EmptyState, { title: diffView.skipped })
+            /* 读不到 git 事实时别只留一句提示：研发自报的改动文件也要能看到。
+               真机上就有这种卡（没有 worktree、项目也没配仓库，coding.files 却有 12 个文件）。 */
+            if (String(diffView.skipped ?? '') !== '') {
+              const reported = Array.isArray(coding?.files) ? coding.files : []
+              const changeLabelOf = item => DIFF_CHANGE_LABEL[item.change] ?? '修改'
+              const changeToneOf = item => DIFF_CHANGE_CLASS[item.change] ?? ''
+              return h('div', { className: 'flex min-w-0 flex-col gap-2' },
+                h(EmptyState, { title: diffView.skipped }),
+                reported.length === 0
+                  ? null
+                  : h('div', { className: 'flex min-w-0 flex-col gap-1 rounded-xl border border-separator-border p-3', 'data-coding-files': String(reported.length) },
+                    h('div', { className: HINT }, `研发自报了 ${reported.length} 个改动文件。这张卡没有可读的 git 事实（没有 worktree，项目也没配代码目录），下面是自报清单，未与 git 核对：`),
+                    ...reported.slice(0, 40).map(file => h('div', { key: file.path, className: 'flex min-w-0 items-center gap-2', 'data-coding-file': file.path },
+                      h('span', { className: 'min-w-0 flex-1 truncate font-mono text-caption-1-regular text-text-primary' }, String(file.path ?? '')),
+                      h('span', { className: changeToneOf(file), 'data-change': file.change }, changeLabelOf(file)),
+                      h('span', { className: 'shrink-0 text-caption-1-regular text-state-success-text' }, `+${Number(file.additions) || 0}`),
+                      h('span', { className: 'shrink-0 text-caption-1-regular text-text-error-primary' }, `−${Number(file.deletions) || 0}`),
+                    )),
+                    reported.length > 40 ? h('div', { className: HINT }, `还有 ${reported.length - 40} 个没列出来`) : null,
+                  ),
+              )
+            }
             if (diffView.ok !== true) return h(EmptyState, { title: '读不到代码改动' })
             const allFiles = Array.isArray(diffView.files) ? diffView.files : []
             const fileQuery = diffQuery.trim().toLowerCase()
