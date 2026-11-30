@@ -6,12 +6,12 @@
 
 | 项 | 值 |
 | --- | --- |
-| dsh-studio | `package.json` `version: 0.19.7` |
+| dsh-studio | `package.json` `version: 0.19.8` |
 | DeepSeek Harness | `0.2.2-rc.1`（`dsh --version`） |
 | Node | `v24.22.2`（Linux 目标机）；本机 Windows `v24.19.0` |
 | 目标系统 | Ubuntu 24.04，`dsh web` 监听 `18080`，nginx `:80` 反代并注入 `dsh-auth-*` cookie |
 | 插件安装方式 | npm：`dsh plugin --profile web add @marsken/dsh-studio`；本地开发：`add link:~/dsh-studio`（profile `web`） |
-| 验证范围 | 0.19.7：**发版自检补上两条验收纪律**（探针「跳过」直接判红、必须打印可核对的通过计数），清单 19 → 21 项（`fields-probe` 纳入）；「⑦ 真卡逐文件 diff」从「手工设了才跑」改成自动挑卡（在推进 + `/task/diff` 非空），目标机放了自检载体卡 `DEV-001`（见 `manual.md §9.1`，别删）；面板探针加缺 key 告警基线哨兵（315，仅开发版构建）。`npm test` 829 条 / 828 通过 / 1 跳过（`TZ=UTC` 同）；`release:check` 7 项；**目标机 218 真机** `release:preflight` 21 项全过（panel **111/111** 含 ⑦ 全 8 条、toast 7/7、sweep 7/7、login 9/9、fields 21 项、empty-state 11 项、a11y 全过）；反证：`CHROME_PATH` 指向不存在路径 → 自检 12 项红（以前是绿的）。0.19.6 及更早见 git 历史。 |
+| 验证范围 | 0.19.8：**上下文自动压缩**（85% 警戒 / 97% 溢出；挂载后、每轮前、每轮后三处检查 + 启动自愈：活会话强压、在推进卡的会话 resume→量→压→释放，最多 5 个）、**派单顺序**（priority→order→createdAt）与卡间依赖 `dependsOn`（#225，拆卡写 order 并串成链）、**需求 RICE 打分**能存进已有需求并在历史留痕（#223）、卡片「代码改动」读不到 git 事实时列出研发自报文件。`npm test` 851 条 / 850 通过 / 1 跳过；`release:check` 7 项；**目标机 218 真机** `release:preflight` 21 项全过；RICE 实测保存后回读 `{reach:5,impact:3,confidence:80,effort:4,score:3}`。0.19.7 及更早见 git 历史。 |
 | 兼容声明 | `engines.dsh: ">=0.2.2-rc.1"`、`dsh.compatibility.dshReleases: { "0.2.2-rc.1+": "compatible" }` |
 
 > 结论：只在 **0.2.2-rc.1** 上做过端到端验证。0.2.2 正式版、以及 `<0.2.2` 均未验证。
