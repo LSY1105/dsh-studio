@@ -6,12 +6,12 @@
 
 | 项 | 值 |
 | --- | --- |
-| dsh-studio | `package.json` `version: 0.20.0` |
+| dsh-studio | `package.json` `version: 0.20.1` |
 | DeepSeek Harness | `0.2.2-rc.1`（`dsh --version`） |
 | Node | `v24.22.2`（Linux 目标机）；本机 Windows `v24.19.0` |
 | 目标系统 | Ubuntu 24.04，`dsh web` 监听 `18080`，nginx `:80` 反代并注入 `dsh-auth-*` cookie |
 | 插件安装方式 | npm：`dsh plugin --profile web add @marsken/dsh-studio`；本地开发：`add link:~/dsh-studio`（profile `web`） |
-| 验证范围 | 0.20.0：**专家与技能随包发布**（`seeds/skills` 36 个真实技能 / 182 kB，5 位专家各挂 5–8 个；`seedVersion` 1→2）、`seedMode()` 三档（空库全播 / 版本升级全播 / **有内容的老库只补技能**，不塞专家）。`npm test` 858 条 / 857 通过 / 1 跳过（新增：专家引用必须存在于 seeds、SKILL.md ≥200 字、全新安装一次装齐并落盘）；`release:check` 7 项；**目标机 218 真机** `release:preflight` 21 项全过；218 实测技能 114→147（老库只补技能，专家未被动）。0.19.9 及更早见 git 历史。 |
+| 验证范围 | 0.20.1：技能沉淀再扩 40 个**可迁移方法论**（架构 5 / 研发 8 / 产品 10 / 测试 11 / 平台 6），`seeds/skills` 36 → **76 个（408 kB）**、`seedVersion` 2 → 3、专家挂载 产品15/架构11/研发15/测试19/运营12；修掉 `loadSeedFiles` 读目录写死 `slice(0,60)` **静默丢技能**（改为 300 + 排序，并有「磁盘数 == 加载数」测试）。`npm test` 860 条 / 859 通过 / 1 跳过；`release:check` 7 项；**目标机 218 真机** `release:preflight` 21 项全过；218 部署 `seeds=78`、播种日志「新增 0 项，跳过 76 项」；首次安装（单测模拟空库）76 个 SKILL.md 全部落盘。0.20.0 及更早见 git 历史。 |
 | 兼容声明 | `engines.dsh: ">=0.2.2-rc.1"`、`dsh.compatibility.dshReleases: { "0.2.2-rc.1+": "compatible" }` |
 
 > 结论：只在 **0.2.2-rc.1** 上做过端到端验证。0.2.2 正式版、以及 `<0.2.2` 均未验证。
