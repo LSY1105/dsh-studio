@@ -659,6 +659,7 @@ export function registerTools(ctx, store) {
       status: { type: 'string', description: `New column: ${STATUS_IDS.join(' / ')}` },
       role: { type: 'string', description: 'New owning role.' },
       priority: { type: 'string', description: 'urgent | normal | relaxed' },
+      dependsOn: { type: 'array', items: { type: 'string' }, description: '前置卡 id 列表（issue #225）：它们都完成后这张卡才会被派单；不是阻塞。' },
       blocked: { type: 'boolean', description: 'true = 干不下去了，把卡标成阻塞（留在原列，等人处理）；false = 解除阻塞。' },
       blockedReason: { type: 'string', description: 'Why the work cannot continue (used together with blocked=true).' },
       gitlabIssue: { type: 'string', description: 'GitLab issue URL or iid.' },

@@ -116,9 +116,9 @@ test('dispatcherDeps：把 ctx / note / modelFor / appendHistory 打包给 runti
 
 test('派单确实接了三处闸门（挂载后 / 每轮前 / 每轮后）', () => {
   const source = readFileSync(new URL('../src/host/dispatcher.js', import.meta.url), 'utf8')
-  assert.match(source, /guardContext\(handle\?\.agent/, '挂上会话后要过闸门（resume 回来的老会话可能已经满了）')
-  assert.match(source, /await this\.guardContext\(agent, undefined\)/, '每轮 followup 前要过闸门')
-  assert.match(source, /this\.guardContext\(idleAgent, info\)/, '每轮结束后要过闸门')
+  assert.match(source, /compactTight\(dispatcherDeps\(this\), handle\?\.agent/, '挂上会话后要过闸门（resume 回来的老会话可能已经满了）')
+  assert.match(source, /await compactTight\(dispatcherDeps\(this\), agent, undefined\)/, '每轮 followup 前要过闸门')
+  assert.match(source, /compactTight\(dispatcherDeps\(this\), idleAgent, info\)/, '每轮结束后要过闸门')
   assert.match(source, /await this\.healContexts\(\)/, '启动时要自愈已快满的会话')
 })
 test('启动自愈②：没有活会话时，resume 在推进的卡的会话、压完释放；已完成卡不动', async () => {
