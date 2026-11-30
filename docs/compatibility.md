@@ -6,12 +6,12 @@
 
 | 项 | 值 |
 | --- | --- |
-| dsh-studio | `package.json` `version: 0.19.5` |
+| dsh-studio | `package.json` `version: 0.19.6` |
 | DeepSeek Harness | `0.2.2-rc.1`（`dsh --version`） |
 | Node | `v24.22.2`（Linux 目标机）；本机 Windows `v24.19.0` |
 | 目标系统 | Ubuntu 24.04，`dsh web` 监听 `18080`，nginx `:80` 反代并注入 `dsh-auth-*` cookie |
 | 插件安装方式 | npm：`dsh plugin --profile web add @marsken/dsh-studio`；本地开发：`add link:~/dsh-studio`（profile `web`） |
-| 验证范围 | 0.19.5：默认专家与技能进仓库（`seeds/`，5 位专家 + 10 个技能，随包发布，新装/清库时导入、已有实例不补种）、种子包导出/导入（不含密钥）、`deploy.mjs` 会传 `seeds/` 并修了两处静默失败。`npm test` 826 条 / 825 通过 / 1 跳过（`TZ=UTC` 同）；`release:check` 7 项；**目标机 192.168.120.218 真机**：老库升级后专家数不变（8）、`state.seed.reason=existing-library`；导出 8 专家 / 114 技能 / 8 列 / 7 模板且无敏感词；导入一条技能后公开态可见（114→115）；`probe:panel` 103/103。0.19.4 及更早的验证记录见 git 历史。 |
+| 验证范围 | 0.19.6：**面板体积 −18.8%**（1,525,041 → 1,238,305 B，gzip 443 → 346 kB）——React / ReactDOM 改从宿主模块表取（−141 kB）、删掉 motion 动画库改 CSS 过渡（−146 kB）；产物格式改成 CJS + loader shim（`web/scripts/wrap-client.mjs`）；新增 `npm run size:report` 体积归因；前端硬顶 1490 → 1560 kB；探针新增缺 key 告警基线哨兵。**依赖宿主模块表**（react / react/jsx-runtime /react-dom / react-dom/client 必须存在），缺失时报「没有提供模块」而不是静默白屏。`npm test` 826 条 / 825 通过 / 1 跳过；`release:check` 7 项；**目标机 218 真机** `release:preflight` 19 项全过（panel **103/103**、toast 7/7、sweep 7/7、login 9/9）。0.19.5 及更早的验证记录见 git 历史。 |
 | 兼容声明 | `engines.dsh: ">=0.2.2-rc.1"`、`dsh.compatibility.dshReleases: { "0.2.2-rc.1+": "compatible" }` |
 
 > 结论：只在 **0.2.2-rc.1** 上做过端到端验证。0.2.2 正式版、以及 `<0.2.2` 均未验证。
