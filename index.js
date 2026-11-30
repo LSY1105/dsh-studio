@@ -2639,6 +2639,13 @@ export function apply(ctx) {
     liveSessionsProvider = () => {
       try { return new Set((activeDispatcher?.status?.().running ?? []).map(info => String(info.sessionId ?? ""))) } catch { return null }
     }
+    /* 自动派单关着时 start() 会提前返回，reconcile（含上下文自愈）就永远不跑；单独排一次，
+       等宿主服务（compaction / tokenMeter）挂好再跑，否则量不到压力等于白跑。 */
+    setTimeout(() => {
+      void dispatcher.healContexts?.()
+        .then(count => console.log(`[dsh-studio] 启动上下文自愈：压缩 ${count} 个会话`))
+        .catch(error => console.error('[dsh-studio] 启动上下文自愈失败', error))
+    }, 8000).unref?.()
     dispatcher.start()
     const offStatus = dispatcherCtx.on('agent/status', ({ agent, status }) => {
       if (status === 'idle') dispatcher?.settle(agent.id)
