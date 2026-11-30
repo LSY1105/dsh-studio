@@ -6,12 +6,12 @@
 
 | 项 | 值 |
 | --- | --- |
-| dsh-studio | `package.json` `version: 0.19.6` |
+| dsh-studio | `package.json` `version: 0.19.7` |
 | DeepSeek Harness | `0.2.2-rc.1`（`dsh --version`） |
 | Node | `v24.22.2`（Linux 目标机）；本机 Windows `v24.19.0` |
 | 目标系统 | Ubuntu 24.04，`dsh web` 监听 `18080`，nginx `:80` 反代并注入 `dsh-auth-*` cookie |
 | 插件安装方式 | npm：`dsh plugin --profile web add @marsken/dsh-studio`；本地开发：`add link:~/dsh-studio`（profile `web`） |
-| 验证范围 | 0.19.6：**面板体积 −18.8%**（1,525,041 → 1,238,305 B，gzip 443 → 346 kB）——React / ReactDOM 改从宿主模块表取（−141 kB）、删掉 motion 动画库改 CSS 过渡（−146 kB）；产物格式改成 CJS + loader shim（`web/scripts/wrap-client.mjs`）；新增 `npm run size:report` 体积归因；前端硬顶 1490 → 1560 kB；探针新增缺 key 告警基线哨兵。**依赖宿主模块表**（react / react/jsx-runtime /react-dom / react-dom/client 必须存在），缺失时报「没有提供模块」而不是静默白屏。`npm test` 826 条 / 825 通过 / 1 跳过；`release:check` 7 项；**目标机 218 真机** `release:preflight` 19 项全过（panel **103/103**、toast 7/7、sweep 7/7、login 9/9）。0.19.5 及更早的验证记录见 git 历史。 |
+| 验证范围 | 0.19.7：**发版自检补上两条验收纪律**（探针「跳过」直接判红、必须打印可核对的通过计数），清单 19 → 21 项（`fields-probe` 纳入）；「⑦ 真卡逐文件 diff」从「手工设了才跑」改成自动挑卡（在推进 + `/task/diff` 非空），目标机放了自检载体卡 `DEV-001`（见 `manual.md §9.1`，别删）；面板探针加缺 key 告警基线哨兵（315，仅开发版构建）。`npm test` 829 条 / 828 通过 / 1 跳过（`TZ=UTC` 同）；`release:check` 7 项；**目标机 218 真机** `release:preflight` 21 项全过（panel **111/111** 含 ⑦ 全 8 条、toast 7/7、sweep 7/7、login 9/9、fields 21 项、empty-state 11 项、a11y 全过）；反证：`CHROME_PATH` 指向不存在路径 → 自检 12 项红（以前是绿的）。0.19.6 及更早见 git 历史。 |
 | 兼容声明 | `engines.dsh: ">=0.2.2-rc.1"`、`dsh.compatibility.dshReleases: { "0.2.2-rc.1+": "compatible" }` |
 
 > 结论：只在 **0.2.2-rc.1** 上做过端到端验证。0.2.2 正式版、以及 `<0.2.2` 均未验证。
