@@ -1,8 +1,12 @@
 // Bundled entry point.
 //
-// The shipped artifact must still look like the hand-written client.js to the
-// host: `window.__ModuleLoader__.load({ id, factory })`. Everything else changed:
-// React, Radix and Tailwind now come from this bundle instead of the page.
+// 这个文件是「插件工厂」：导出 build(require)，由 web/scripts/wrap-client.mjs 包成
+// `window.__ModuleLoader__.load({ id, factory })`，与手写 client.js 的契约一致。
+//
+// 2026-11-30：React / ReactDOM 改从宿主模块表取（factory 的 require 参数），不再打进产物。
+// 宿主的模块表里有 react / react/jsx-runtime / react-dom / react-dom/client（在 dsh 的 web boot
+// 里能读到这份表）。以前把它们打进产物白占 340 kB（占包体 22.9%）。代价是必须与宿主同一个
+// React 实例 —— 所以这些包在 vite 里声明为 external。
 import * as React from 'react'
 import tailwindCss from './index.css?inline'
 import { createStudio } from './legacy.js'
@@ -23,52 +27,11 @@ function injectStyles() {
   const style = document.createElement('style')
   style.id = STYLE_ID
   style.textContent = tailwindCss
-  // Appended to <body> on purpose: the legacy panel injects its own <style>
-  // (its hand-written rules) when the plugin applies, and equal-specificity
-  // rules resolve in document order. Keeping ours last lets the token layer win.
+  // 挂在 body 末尾：legacy 手写样式在自己 apply 时注入，同特异性按文档顺序解析，
+  // 我们的放最后才能让 token 层赢。
   ;(document.body ?? document.head).appendChild(style)
 }
-
-/** 注册 id 必须等于**宿主给这个插件分配的模块 id**，否则工厂取不到：
- *   模块不实例化 → sidebar.panellist 不注册 → 侧栏没有入口（issue #3 的症状）。
- *
- *  这个 id 在不同安装方式下不一样：
- *   - npm / profile 安装：插件目录名就是包名，脚本地址是 /plugins/@marsken/dsh-studio/client.js
- *   - 本地目录挂载：目录名是 dsh-studio，脚本地址是 /plugins/dsh-studio/client.js
- *  所以运行时从自己的 script 地址里取，取不到再退回包名。写死任何一个都会在另一种安装方式下失效 ——
- *  0.9.0/0.9.1 写死短名，npm 装的用户面板整块不见。 */
-function resolveModuleId() {
-  /* 权威来源：宿主启动时写进页面的 window.__DSH_BOOT__.entries（每项是 { id, url, rev }）。
-     id 就是宿主分配给插件的模块 id —— npm 装是包名，本地目录挂载是目录名，只有宿主知道。
-     退路依次是：自己的 script 地址（/plugins/<id>/client.js）→ 包名。 */
-  const boot = typeof window === 'undefined' ? null : window.__DSH_BOOT__
-  const entries = Array.isArray(boot?.entries) ? boot.entries : []
-  const tail = __STUDIO_PKG_NAME__.split('/').pop()
-  const own = entries.find(entry => typeof entry?.url === 'string' && entry.url.includes('/' + tail + '/client.js'))
-  if (own !== undefined && typeof own.id === 'string' && own.id !== '') return own.id
-
-  const source = typeof document === 'undefined' ? '' : String(document.currentScript?.src ?? '')
-  const at = source.indexOf('/plugins/')
-  if (at < 0) return __STUDIO_PKG_NAME__
-  // 地址形如 /plugins/??dsh-studio/client.js&rev=… 或 /plugins/??@scope/name/client.js&rev=…
-  let rest = source.slice(at + '/plugins/'.length).replace(/^\?+/, '')
-  const cut = rest.indexOf('/client.js')
-  if (cut >= 0) rest = rest.slice(0, cut)
-  if (rest.includes(',')) {
-    const candidates = rest.split(',')
-    rest = candidates.find(item => item.includes(tail)) ?? candidates[0]
-  }
-  rest = rest.replace(/^\/+/, '')
-  return rest === '' ? __STUDIO_PKG_NAME__ : decodedURIComponentSafe(rest)
-}
-
-function decodedURIComponentSafe(value) {
-  try { return decodeURIComponent(value) } catch { return value }
-}
-
-window.__ModuleLoader__.load({
-  id: resolveModuleId(),
-  factory(require) {
+export default function build(require) {
     injectStyles()
 
     const hostReact = require('react')
@@ -132,8 +95,7 @@ window.__ModuleLoader__.load({
       StudioPage: studio.StudioPage,
       StudioIcon: studio.StudioIcon,
     }
-  },
-})
+}
 
 // 原样引入的 BoardUI 组件（验证编译通道；后续按需替换 UI 时直接从这里 import）
 import "./components/base/buttons/button";

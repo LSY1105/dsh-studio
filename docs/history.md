@@ -2180,3 +2180,26 @@ UX 架构师列的第 7 条：「卡 → 需求这条路**根本不存在**」�
 Windows 路径要走 `pathToFileURL`。
 
 `npm test` 826（825 通过 / 1 跳过）、`release:check` 7 项、产物 1,525,041 B（上限 1,597,440 B，余 **72 kB**）。
+
+### 2026-11-30（晚，包体：React 改从宿主模块表取，省 141 kB）
+
+按体积归因，最大一笔是「把宿主已有的 React 打进产物」。落地方式：
+
+- 产物 IIFE → **CJS**，`react` / `react/jsx-runtime` / `react-dom` / `react-dom/client` 声明 external；
+- 新增 `web/scripts/wrap-client.mjs`：把 CJS 包成 `window.__ModuleLoader__.load({ id, factory })`，
+  factory 的 `require` 就是宿主模块表（dsh web boot 里能读到这张表：react、react/jsx-runtime、
+  react-dom、react-dom/client、@deepseek-ai/cordis、zod、@tanstack/react-virtual…）；
+  模块 id 解析（`__DSH_BOOT__.entries` → script 地址 → 包名）一并搬过去；
+- 构建链：`make-legacy → guard --pre → vite build → wrap-client → sync-client → guard --post`；
+- **1,525,041 B → 1,383,951 B（-141 kB）**，gzip 443 → 396 kB；
+- 9 支探针的**假宿主**补上同一张模块表（react / jsx-runtime / react-dom / react-dom/client），
+  缺一个面板就整块挂不上；假宿主是 React 开发版，key 告警收到 `warnings` 单独打印（当前 312 条，不计失败）。
+
+过程中自己踩的坑（都记下来）：
+1. 改入口时把 **import 段整段删掉**，产物只剩 23 kB、guard 报「丢了 portal 属性」——改文件要按锚点切片，别整段替换；
+2. lib 构建默认会把入口导出的函数摇掉，要 `preserveEntrySignatures: 'strict'`；
+3. `warnings` 声明写到使用点之后 → 又是 TDZ（这个会话第三次），探针一跑就 `Cannot access before initialization`；
+4. 契约测试钉的旧位置（main.jsx 里的 `resolveModuleId`）随搬迁失效，已改钉 `wrap-client`。
+
+`npm test` 826（825 通过 / 1 跳过）、`release:preflight` 19 项（panel 103/103、sweep 7/7、login 9/9）、
+包体 1,383,951 B（上限 1,597,440 B，余 **213 kB**）。

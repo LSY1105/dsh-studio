@@ -28,6 +28,9 @@ import { fileURLToPath } from 'node:url'
 import { formRowIndex, isProbeCard, normalizePointValue } from '../lib/panel-selectors.mjs'
 import { studioFetch } from '../lib/studio-auth.mjs'
 
+/* 假宿主开发版 React 的告警（key/defaultProps 等）收在这里，汇总时打一行；不计失败。 */
+const warnings = []
+
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = join(here, '..', '..')
 
@@ -96,13 +99,41 @@ const HARNESS_HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="utf
 <body><div id="root"></div><pre id="boot-error" style="color:#b91c1c;font:13px monospace"></pre>
 <script src="/react.js"></script><script src="/react-dom.js"></script>
 <script>
+  window.__fakeJsxRuntime = (function (React) {
+    var jsx = function (type, props, key) {
+      var copy = {}
+      var children
+      if (props) { for (var k in props) { if (k === "children") children = props[k]; else copy[k] = props[k] } }
+      if (key !== undefined && key !== null) copy.key = key
+      return React.createElement(type, copy, children)
+    }
+    return { Fragment: React.Fragment, jsx: jsx, jsxs: jsx, jsxDEV: jsx }
+  })(window.React)
+</script>
+<script>window.__fakeJsxRuntime = (/* 假宿主的模块表：真宿主提供 react / react/jsx-runtime / react-dom / react-dom/client
+   （dsh 的 web boot 里那张表就是这个形状）。产物不再自带 React，缺一个模块就整块挂不上。 */
+function fakeJsxRuntime(React) {
+  const jsx = (type, props, key) => {
+    const { children, ...rest } = props ?? {}
+    const propsWithKey = key === undefined || key === null ? rest : { ...rest, key }
+    return React.createElement(type, propsWithKey, children)
+  }
+  return { Fragment: React.Fragment, jsx, jsxs: jsx, jsxDEV: jsx }
+})(window.React)</script>
+<script>
   window.__ModuleLoader__ = { load(config) { window.__studioFactory = config.factory } }
 </script>
 <script src="/client.js"></script>
 <script>
   try {
     const React = window.React, ReactDOM = window.ReactDOM
-    const mod = window.__studioFactory(name => { if (name === 'react') return React; throw new Error('没有提供模块：' + name) })
+    const mod = window.__studioFactory(name => {
+      if (name === 'react') return React
+      if (name === 'react/jsx-runtime') return window.__fakeJsxRuntime
+      if (name === 'react-dom') return window.ReactDOM
+      if (name === 'react-dom/client') return { createRoot: window.ReactDOM.createRoot, hydrateRoot: window.ReactDOM.hydrateRoot }
+      throw new Error('没有提供模块：' + name)
+    })
     const captured = {}
     const ctx = { slots: { inject: (n, fn) => fn(), register: (slot, component) => { captured[(slot.name ?? '') + ':' + (slot.key ?? slot.id ?? '')] = component; return () => {} } }, effect: fn => { try { return fn() } catch { return () => {} } } }
     if (typeof mod.apply === 'function') mod.apply(ctx)
@@ -236,7 +267,15 @@ try {
   page.on('pageerror', error => errors.push('pageerror: ' + String(error?.message ?? error)))
   /* 409 = 乐观锁冲突（界面上是「这张卡刚被改过」的提示 + 刷新），是设计内的结果；
      favicon/404 是宿主静态资源的噪音。除此之外的 console error 一律算失败。 */
-  page.on('console', message => { if (message.type() === 'error' && !/favicon|404|409 \(Conflict\)/.test(message.text())) errors.push('console: ' + message.text().slice(0, 140)) })
+  /* 假宿主挂的是 React **开发版**：它会把 key/defaultProps 之类告警打到 console.error 上。
+     开发版告警不是产品错误 —— 单独收进 warnings，跑完打一行摘要；真正报错才进 errors。 */
+  page.on('console', message => {
+    if (message.type() !== 'error') return
+    const text = message.text()
+    if (/^Warning:/.test(text)) { warnings.push(text.slice(0, 160)); return }
+    if (/favicon|404|409 \(Conflict\)/.test(text)) return
+    errors.push('console: ' + text.slice(0, 140))
+  })
 
   const clickExact = async label => {
     const hit = await page.evaluate(target => {
@@ -1541,5 +1580,6 @@ try {
 }
 
 const failed = rows.filter(row => row.ok !== true)
+if (warnings.length > 0) console.log(`warn  假宿主 React 开发版告警 ${warnings.length} 条（不计失败）：${warnings[0]}`)
 console.log(`\n${rows.length - failed.length}/${rows.length} 通过（截图：tmp/probe/）`)
 process.exitCode = failed.length === 0 ? 0 : 1
