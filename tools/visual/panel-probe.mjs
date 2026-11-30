@@ -539,6 +539,16 @@ try {
   const diffSection = await page.evaluate(() => document.querySelector('[data-drawer-diff]')?.textContent ?? null)
   check('②a2 执行记录里有「代码改动」区', diffSection !== null, diffSection === null ? '没找到 [data-drawer-diff]' : '')
   check('②a2 读不到仓库时说清原因（不空着不报错）', diffSection !== null && /没配代码目录|不是可用的 git 仓库|找不到基线分支/.test(diffSection), String(diffSection ?? '').slice(0, 120))
+  /* ②a4 读不到 git 事实时，研发**自报**的改动文件也得列出来（真机上 t-d196d56b 那张卡：
+     worktree 为空、项目没配仓库、coding.files 却有 12 个 —— 以前只有一句提示，用户以为改动丢了）。
+     判据用文案而不是属性：属性名容易和数据无关的节点撞上（第一版就撞了）。 */
+  const reported = await page.evaluate(() => {
+    const node = document.querySelector("[data-drawer-diff]")
+    return { text: String(node?.textContent ?? "").replace(/\s+/g, " ") }
+  })
+  check("②a4 读不到 git 事实时，自报的改动文件也列出来",
+    /自报/.test(reported.text) && /probe\.js/.test(reported.text),
+    reported.text.slice(0, 160))
   await page.screenshot({ path: join(outDir, 'drawer-diff.png') })
 
   /* ②c2 评论：发送 → 编辑 → 删除（后端支持 update/remove，界面这轮补上入口） */

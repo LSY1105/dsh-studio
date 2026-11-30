@@ -2266,3 +2266,66 @@ B1 落地后 ⑦ 一直显示「未覆盖」——218 上 17 张有 worktree 的
 
 结果：`release:preflight` **21 项全过**，panel-probe **111/111**（含 ⑦ 全部 8 条断言）。
 载体维护写进 `manual.md §9.1`：别拖到已完成、别删 worktree。
+
+### 2026-11-30（卡片的「代码改动」读不到 git 事实时，也要能看见自报的改动）
+
+用户反馈：218 上卡 `t-d196d56b`（`REQ-2026-001-06`「下单页展示可用积分」）的执行记录里，
+「代码改动（git diff）」**只有一句提示**，文件树与改动记录都看不到。
+
+查下来是数据本来就这样，不是渲染坏了：
+
+| 检查 | 值 |
+| --- | --- |
+| `worktree` | `null`（从没建过） |
+| `project` / `service` | 都没有 → 项目也没配「本机代码目录」 |
+| `coding` | 有：agent 自报 **12 个文件**、`commits: 0`、分支说明写着「`/home/lyf/dsh-workspace` 不是 git 仓库，未建分支」 |
+| `/task/diff` | `{ok:true, skipped:"这张卡还没配代码目录…"}` |
+
+也就是说：**研发确实记了改动，但没有 git 事实可读**，而界面上只有那句提示 —— 用户的感受就是「改动记录丢了」。
+
+改法（前端，不动后端）：
+
+- `drawer.js` 的「代码改动」区块，读不到 git 事实时**不再只留一句提示**：如果 `coding.files` 有内容，
+  在提示下面列出**自报清单**（路径 + 新增/修改/删除 + `+A/−D`），并明说「未与 git 核对」；
+- 超过 40 个折叠并写「还有 N 个没列出来」；
+- 探针加一条断言 ②a4（用**文案**判据：含「自报」且出现 `src/probe.js`）。
+
+真机验证（218，部署后）：那张卡现在显示「研发自报了 12 个改动文件…」+ 12 行清单
+（`src/config/points.config.ts 新增 +46 −0` 等）；`probe:panel` **104/104**。
+
+> 判据踩了一次：第一版用 `[data-coding-files]` 属性，结果抓到另一个同属性节点（值为空），断言假红 ——
+> 改成看文案。另外注意：这张卡的 12 个文件是「自报」，没有提交、没有分支，**不能当已经验过的证据**。
+
+### 2026-11-30（专家会话上下文顶到 100%：补上自动压缩 + 启动自愈）
+
+用户报障：「专家执行框会达到上下文上限，没有启动自动压缩」。
+
+**根因**：宿主提供了 `compaction` 服务（`compactIfNeeded(agent, trigger, signal)`），我们**一次都没调用过** ——
+派单只在 create/resume 之后一路 `followup`，长卡（几十轮工具调用）必然把窗口吃满。真机台账里单会话峰值 **46 万 token**
+（`/contexts` 的 `peak`），已远超窗口；之后每一轮都在「上下文已满」边缘跑。
+
+- 新增 `src/host/context-guard.js`（纯决策）：0.85 警戒 → `pressure`，0.97 算溢出 → `context-overflow`；
+- 新增 `src/host/context-runtime.js`（执行侧）：`compactTight` 用 `tokenMeter.contextPressure` 量压力 →
+  `compaction.compactIfNeeded` → 把「压缩了 N token」写进卡历史；`healContexts` 两步自愈；
+- `dispatcher.js` 三处接上闸门：**挂上会话后**（resume 回来的老会话可能一挂上就满）、**每轮 followup 前**、**每轮结束后**；
+- **启动自愈**（用户明确要求「已有的达到 100% 的启动后也要自修复」）：
+  ① 活着的 `studio-` 会话压力到线就用 `context-overflow` 强压；
+  ② 启动那一刻通常没有活会话，所以再从「开发中 / 待评审 / 待测试 / 待验收 / 待开发」的卡里取 `dispatch.sessionId`，
+  resume → 量 → 压 → **释放**（最多 5 个，避免启动风暴；已完成卡不动，省一次模型调用）；
+- `index.js` 在插件启动 8 秒后单独叫一次自愈 —— **自动派单关着时 `start()` 会提前返回、`reconcile()` 不跑**，
+  以前那种情况下自愈永远不会执行；延迟 8 秒是为了等 `compaction` / `tokenMeter` 挂好，否则量不到压力等于白跑。
+
+**测试**：`tests/context-guard.test.mjs`（4 条，阈值与文案）+ `tests/context-runtime.test.mjs`（10 条：不调用宿主压缩的边界、
+pressure/overflow 触发词、失败不抛、0 token 不写历史、自愈只扫 studio- 且强制、步骤② resume 完必须释放、没 resume 能力安全跳过）。
+
+**如实说明验证到哪一步**：
+
+- ✅ 决策与调用点：14 条单测直接钉住（含「resume 完要 dispose」「已完成卡不 resume」）；
+- ✅ 加载与不打扰：218 部署后 `state=200`、`release:preflight` 21 项全过；
+- ✅ 启动自愈真的跑了：journal 里能看到 `[dsh-studio] 启动上下文自愈：压缩 0 个会话`（0 是因为 218 上
+  `agents.enabled=false`、也没有「在推进且带 dispatch.sessionId」的卡 —— 这本身也解释了为什么它「从没压缩过」）；
+- ⚠️ **还没在真机上观察到一次真实压缩**：那需要一张在推进的卡 + 一个真满的会话（会花一次模型调用）。
+  我把 `REQ-2026-008-02` 临时挪到「待验收」试过一次，但 `/task/update` 不接受写 `dispatch`（那是 `markDispatch`
+  的内部字段），候选为空，压了 0 个；卡已挪回「已完成」。
+
+> 顺带记一个运维事实：`agents.enabled=false` 时**根本不会派单**，所以「上下文满」只会出现在开过自动派单的实例上。

@@ -9,6 +9,7 @@ import { stripQuotedCode } from './mention-note.js'
 import { handoffBlock } from './handoff.js'
 import { planLine, testPlanSummary } from './test-plan.js'
 import { COLLABORATION_BRIEF, rolePlaybookFor } from './role-playbooks.js'
+import { compactTight, dispatcherDeps, healContexts } from './context-runtime.js'
 import { emitEvent } from './events.js'
 import { loadTeamMemory, teamMemoryBlock } from './team-memory.js'
 import { STUDIO_WORKSPACE_TITLE, dispatchDirFor, projectContext, workspaceAttachPlan } from './dispatch-cwd.js'
@@ -634,7 +635,11 @@ export class Dispatcher {
    *     要么等人点「马上处理」，要么要等下一次重启。
    * 人主动「停止」的（stopped）不动：那是人的意图，重启不该改。
    */
+  async healContexts() {
+    return healContexts(dispatcherDeps(this))
+  }
   async reconcile() {
+    await this.healContexts().catch(() => {})
     const state = this.store.snapshot()
     for (const task of state.tasks) {
       const dispatch = task.dispatch
@@ -708,6 +713,9 @@ export class Dispatcher {
       markDispatch(this.store, info.taskId, { ...info, state: 'done', advanced, at: Date.now() }).catch(() => {})
       settleRun(sessionId)
       // 会话刚空闲：趁 session 还活着，把引擎自己的 token 计量取下来（真实构成，不是估算）
+      /* 上下文闸门：会话刚空闲时压一次（下一轮还要接着用这份历史）。 */
+      const idleAgent = this.ctx.agents?.get?.(sessionId)
+      if (idleAgent !== undefined && idleAgent !== null) void this.guardContext(idleAgent, info).catch(() => {})
       void this.captureMeasurement(sessionId, info).catch(() => {})
       this.note(`${sessionId} went idle${advanced ? '（已换列）' : '（没有换列）'}`)
       return
@@ -719,6 +727,10 @@ export class Dispatcher {
    * stateOf(session, key) 要的是**活会话对象**（传字符串会 session.snapshotEvents 报错），
    * 所以只能在会话还活着的时候取——会话空闲就是最后的机会。
    */
+  async guardContext(agent, info, options = {}) {
+    return compactTight(dispatcherDeps(this), agent, info, options)
+  }
+
   async captureMeasurement(sessionId, info) {
     const service = host.sessionProjections
     if (service === null || service === undefined || typeof service.stateOf !== 'function') return
@@ -1107,6 +1119,8 @@ export class Dispatcher {
   /** 对话模式的投递：没有「完成后推进卡片」那套工位要求（那是派单，不是聊天）。 */
   async deliverChat(agent, sessionId, text) {
     const stamp = Date.now()
+    await this.guardContext(agent, undefined).catch(() => {})
+
     agent.inject({
       id: `studio:${sessionId}:${stamp}:frame`,
       role: 'user',
@@ -1478,6 +1492,7 @@ export class Dispatcher {
     /* 会话落进了工作区目录还不够：DSH 之后不再按 cwd 自动归组，必须显式 attach，
        否则侧栏里它仍然在「未分组」里躺着（这一条 2026-11-23 那轮只做了一半）。 */
     await this.joinWorkspace({ workspace, dir, sessionId })
+    await this.guardContext(handle?.agent, { taskId: String(task?.id ?? '') }).catch(() => {})
     agent = handle.agent
     /* 沙箱档位：专家自己的设置优先，否则跟随全局；再叠一层「提权审批」口径：
        allow（默认）= 始终允许完全访问 → 直接以 danger-full-access 运行，不再逐次审批；
@@ -1707,6 +1722,9 @@ export class Dispatcher {
    */
   async deliver(agent, sessionId, text) {
     const stamp = Date.now()
+    /* 开新一轮之前先过上下文闸门：resume 回来的老会话可能一进来就已经 90%+，
+       不压的话这一轮的第一次请求就可能被窗口顶回。 */
+    await this.guardContext(agent, undefined).catch(() => {})
     agent.inject({
       id: `studio:${sessionId}:${stamp}:frame`,
       role: 'user',
