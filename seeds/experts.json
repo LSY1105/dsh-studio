@@ -1,6 +1,6 @@
 {
-  "seedVersion": 2,
-  "note": "内置专家种子：库里没有同 id 专家时才导入，不覆盖用户改过的 prompt。skills 指向 seeds/skills 下真实沉淀的技能（seedVersion 2：本机 33 个 + 218 上 3 个通用技能）。",
+  "seedVersion": 3,
+  "note": "内置专家种子：库里没有同 id 专家时才导入，不覆盖用户改过的 prompt。skills 指向 seeds/skills 下真实沉淀的技能（seedVersion 3：本机 33 + 218 上 3 个通用 + 40 个可迁移方法论，共 76 个）。",
   "experts": [
     {
       "id": "product",
@@ -16,7 +16,17 @@
         "studio-clarify-existing-impl-gap-audit",
         "requirement-elicitation",
         "studio-acceptance-signoff-human-and-stale-cases",
-        "studio-acceptance-env-blocked"
+        "studio-acceptance-env-blocked",
+        "product-accept-human-signoff-predates-fix",
+        "product-accept-probe-blindspot-and-bom",
+        "product-accept-real-child-bug-gate-order",
+        "product-acceptance-ai-signoff-human-gate",
+        "product-acceptance-child-card-signoff-order",
+        "product-acceptance-clear-env-red-cases",
+        "product-caliber-ratification-on-dev-card",
+        "product-convergence-after-arch-review",
+        "product-duplicate-bug-closure",
+        "product-false-defect-signoff-close"
       ],
       "enabled": true,
       "promptSource": "code"
@@ -36,7 +46,12 @@
         "studio-review-bugfix-mr",
         "studio-review-boot-migration-gap",
         "gitlab-mr-review",
-        "dsh-studio-numbering-and-schema-migration"
+        "dsh-studio-numbering-and-schema-migration",
+        "arch-contract-drift-and-baseline-recheck",
+        "arch-design-non-author-review-and-unblock",
+        "arch-review-revert-and-transplant-port",
+        "arch-review-verification-suite-mutation-and-diff-scope",
+        "arch-verification-only-card-tier-and-preexisting-triage"
       ],
       "enabled": true,
       "promptSource": "instance"
@@ -57,7 +72,15 @@
         "dsh-studio-ci-loop",
         "dsh-studio-probe-forensics",
         "studio-secret-surface-hardening",
-        "dsh-studio-card-creation-checklist-paths"
+        "dsh-studio-card-creation-checklist-paths",
+        "deployed-service-branch-mismatch-bug-triage",
+        "dev-audit-write-failure-failclosed",
+        "dev-changes-requested-fix-round",
+        "dev-concurrency-bug-repro-negative-control",
+        "dev-contract-drift-revert-and-port",
+        "dev-false-premise-card-verification",
+        "dev-metadata-field-silent-noop-fix",
+        "dev-multistep-case-missing-cookie-401"
       ],
       "enabled": true,
       "promptSource": "instance"
@@ -79,7 +102,18 @@
         "dsh-studio-case-authoring",
         "studio-panel-e2e-shell-tier",
         "studio-http-integration-probe",
-        "qa-testability-gate"
+        "qa-testability-gate",
+        "qa-ac-shell-probe-unmounted-module",
+        "qa-audit-failure-failclosed-acceptance",
+        "qa-batch-close-derivative-bug-cards",
+        "qa-duplicate-bug-triage",
+        "qa-load-acceptance-oracle",
+        "qa-own-probe-flake-triage",
+        "qa-pure-logic-slice-mutation-acceptance",
+        "qa-real-browser-and-platform-cases",
+        "qa-single-request-case-scenario-host",
+        "qa-stale-deploy-fix-verification",
+        "qa-stateful-source-case-rerun"
       ],
       "enabled": true,
       "promptSource": "code"
@@ -99,7 +133,13 @@
         "gitlab-real-instance-checklist",
         "weknora-selfhost-retrieval",
         "dsh-workspace-session-grouping",
-        "dsh-studio-boardui-page-migration"
+        "dsh-studio-boardui-page-migration",
+        "studio-artifact-fallback",
+        "studio-card-lossless-json-repair",
+        "studio-concurrent-writes-and-state-io",
+        "studio-review-note-600-char-cap",
+        "studio-stale-dispatch-after-own-completion",
+        "studio-task-update-artifacts-clobber"
       ],
       "enabled": true,
       "promptSource": "code"
