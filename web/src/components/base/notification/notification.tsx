@@ -22,7 +22,6 @@ import {
   RiInformationFill,
   RiNotification3Fill,
 } from "@remixicon/react";
-import { AnimatePresence, motion } from "motion/react";
 import { Avatar, type AvatarProps } from "@/components/base/avatar/avatar";
 import { Button, type ButtonProps } from "@/components/base/buttons/button";
 import { CloseButton } from "@/components/base/buttons/close-button";
@@ -206,9 +205,24 @@ export function Notification({
   ...props
 }: NotificationProps) {
   const [dismissed, setDismissed] = useState(false);
+  /* 2026-11-30：原来用 motion 做入场/退场，为它引入 motion + motion-dom 约 43 kB。
+     轻提示只要「淡入 + 轻微上移 + 进度条走完」——改成一次 CSS 过渡即可，
+     退场直接卸载（0.18s 的淡出没人会注意到）。 */
   const Icon = icon ?? STATUS_ICON[status];
   const hasIntro = introDelay !== undefined;
   const introDelayMs = (introDelay ?? 0) * 1000;
+  const [shown, setShown] = useState(hasIntro === false);
+
+  useEffect(() => {
+    if (!hasIntro) return;
+    const timer = window.setTimeout(() => setShown(true), introDelayMs);
+    return () => window.clearTimeout(timer);
+  }, [hasIntro, introDelayMs]);
+
+  useEffect(() => {
+    if (!dismissed) return;
+    onDismiss?.();
+  }, [dismissed, onDismiss]);
 
   useEffect(() => {
     if (!autoDismissDuration || autoDismissDuration <= 0) return;
@@ -219,98 +233,76 @@ export function Notification({
     return () => window.clearTimeout(timer);
   }, [autoDismissDuration, introDelayMs]);
 
+  if (dismissed) return null;
+
+  const introStyle = hasIntro
+    ? {
+        opacity: shown ? 1 : 0,
+        transform: shown ? "none" : "translateY(12px) scale(0.97)",
+        filter: shown ? "none" : "blur(4px)",
+        transition: `opacity 0.25s ease-out ${introDelay ?? 0}s, transform 0.25s ease-out ${introDelay ?? 0}s, filter 0.25s ease-out ${introDelay ?? 0}s`,
+      }
+    : undefined;
+
   return (
-    <AnimatePresence onExitComplete={onDismiss}>
-      {!dismissed ? (
-        <motion.div
-          ref={ref}
-          role={role ?? (status === "error" ? "alert" : "status")}
-          initial={
-            hasIntro
-              ? { opacity: 0, y: 12, scale: 0.97, filter: "blur(4px)" }
-              : false
-          }
-          animate={
-            hasIntro
-              ? {
-                  opacity: 1,
-                  y: 0,
-                  scale: 1,
-                  filter: "blur(0px)",
-                  transition: {
-                    duration: 0.25,
-                    delay: introDelay,
-                    ease: "easeOut",
-                  },
-                }
-              : undefined
-          }
-          exit={{
-            opacity: 0,
-            y: 8,
-            scale: 0.96,
-            filter: "blur(3px)",
-            transition: { duration: 0.18, ease: "easeOut" },
-          }}
-          className={cx(styles.card, className)}
-          {...props}
-        >
-          {avatar ? (
-            <NotificationAvatarVisual {...avatar} />
-          ) : (
-            <span className={cx(styles.visual, styles.status[status])}>
-              <Icon className={styles.icon} aria-hidden />
-            </span>
-          )}
+    <div
+      ref={ref}
+      role={role ?? (status === "error" ? "alert" : "status")}
+      style={introStyle}
+      className={cx(styles.card, className)}
+      {...props}
+    >
+      {avatar ? (
+        <NotificationAvatarVisual {...avatar} />
+      ) : (
+        <span className={cx(styles.visual, styles.status[status])}>
+          <Icon className={styles.icon} aria-hidden />
+        </span>
+      )}
 
-          <div className={styles.content}>
-            <div className={styles.header}>
-              <p className={styles.title}>{title}</p>
-              {timestamp ? <span className={styles.timestamp}>{timestamp}</span> : null}
-            </div>
-            {description ? <p className={styles.description}>{description}</p> : null}
+      <div className={styles.content}>
+        <div className={styles.header}>
+          <p className={styles.title}>{title}</p>
+          {timestamp ? <span className={styles.timestamp}>{timestamp}</span> : null}
+        </div>
+        {description ? <p className={styles.description}>{description}</p> : null}
 
-            {actions?.length ? (
-              <div className={styles.actions}>
-                {actions.map((action, index) => (
-                  <Button
-                    key={index}
-                    size="small"
-                    variant={action.variant ?? (index === 0 ? "secondary" : "primary")}
-                    onClick={action.onClick}
-                  >
-                    {action.label}
-                  </Button>
-                ))}
-              </div>
-            ) : null}
+        {actions?.length ? (
+          <div className={styles.actions}>
+            {actions.map((action, index) => (
+              <Button
+                key={index}
+                size="small"
+                variant={action.variant ?? (index === 0 ? "secondary" : "primary")}
+                onClick={action.onClick}
+              >
+                {action.label}
+              </Button>
+            ))}
           </div>
+        ) : null}
+      </div>
 
-          {dismissible ? (
-            <CloseButton
-              size="xs"
-              aria-label={closeLabel}
-              onClick={() => setDismissed(true)}
-              className={styles.close}
-            />
-          ) : null}
-
-          {autoDismissDuration && autoDismissDuration > 0 ? (
-            <motion.span
-              aria-hidden
-              className="absolute inset-x-0 bottom-0 h-[3px] origin-left rtl:origin-right bg-accent-600"
-              initial={{ scaleX: 1 }}
-              animate={{ scaleX: 0 }}
-              transition={{
-                duration: autoDismissDuration / 1000,
-                delay: introDelay,
-                ease: "linear",
-              }}
-            />
-          ) : null}
-        </motion.div>
+      {dismissible ? (
+        <CloseButton
+          size="xs"
+          aria-label={closeLabel}
+          onClick={() => setDismissed(true)}
+          className={styles.close}
+        />
       ) : null}
-    </AnimatePresence>
+
+      {autoDismissDuration && autoDismissDuration > 0 ? (
+        <span
+          aria-hidden
+          className="absolute inset-x-0 bottom-0 h-[3px] origin-left rtl:origin-right bg-accent-600"
+          style={{
+            transform: shown ? "scaleX(0)" : "scaleX(1)",
+            transition: `transform ${autoDismissDuration / 1000}s linear ${introDelay ?? 0}s`,
+          }}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -341,7 +333,7 @@ export function NotificationViewport({
   if (!mounted || typeof document === "undefined") return null;
 
   return createPortal(
-    <motion.div
+    <div
       layoutRoot
       dir={direction}
       aria-label={ariaLabel}
@@ -352,9 +344,9 @@ export function NotificationViewport({
       )}
       {...props}
     >
-      <AnimatePresence initial={false} mode="popLayout">
+      
         {Children.toArray(children).map((child, index) => (
-          <motion.div
+          <div
             layout
             key={isValidElement(child) && child.key !== null ? child.key : index}
             className="pointer-events-auto w-full"
@@ -368,10 +360,10 @@ export function NotificationViewport({
             }}
           >
             {child}
-          </motion.div>
+          </div>
         ))}
-      </AnimatePresence>
-    </motion.div>,
+      
+    </div>,
     containerProp ?? document.body,
   );
 }

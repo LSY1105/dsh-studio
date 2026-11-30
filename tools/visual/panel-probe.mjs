@@ -17,6 +17,7 @@
  * 依赖 puppeteer-core（devDependency，不进插件运行时）。没有它或没有 Chrome 时**跳过而不是判红**：
  * CI 里不装依赖，这条只在本地/发版前跑。
  */
+import { writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -30,6 +31,8 @@ import { studioFetch } from '../lib/studio-auth.mjs'
 
 /* 假宿主开发版 React 的告警（key/defaultProps 等）收在这里，汇总时打一行；不计失败。 */
 const warnings = []
+/* 告警的 console 参数（组件栈藏在里面），最后再解析。 */
+const warningArgs = []
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = join(here, '..', '..')
@@ -98,6 +101,26 @@ const HARNESS_HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="utf
 <style>html,body,#root{height:100%;margin:0}body{font-family:system-ui,"Microsoft YaHei",sans-serif}</style></head>
 <body><div id="root"></div><pre id="boot-error" style="color:#b91c1c;font:13px monospace"></pre>
 <script src="/react.js"></script><script src="/react-dom.js"></script>
+<script>
+  /* 只有 PROBE_KEY_TRACE=1 才注入：找出「谁把没 key 的数组当 children 传下去」。
+     用法：配合未压缩构建（vite build --minify false）跑探针，栈里就是真函数名。 */
+  if (window.__PROBE_KEY_TRACE__ === true) {
+    var origCreate = React.createElement
+    React.createElement = function (type, props) {
+      var children = Array.prototype.slice.call(arguments, 2)
+      var list = []
+      if (props && Array.isArray(props.children)) list = list.concat(props.children)
+      for (var i = 0; i < children.length; i += 1) if (Array.isArray(children[i])) list = list.concat(children[i])
+      var missing = list.filter(function (item) { return item && item.props !== undefined && item.key === null })
+      if (list.length > 1 && missing.length > 0) {
+        var name = typeof type === "string" ? type : (type && (type.displayName || type.name)) || "?"
+        window.__keyMiss = window.__keyMiss || []
+        window.__keyMiss.push({ name: name, stack: String(new Error().stack || "") })
+      }
+      return origCreate.apply(this, arguments)
+    }
+  }
+</script>
 <script>
   window.__fakeJsxRuntime = (function (React) {
     var jsx = function (type, props, key) {
@@ -272,7 +295,11 @@ try {
   page.on('console', message => {
     if (message.type() !== 'error') return
     const text = message.text()
-    if (/^Warning:/.test(text)) { warnings.push(text.slice(0, 160)); return }
+    if (/^Warning:/.test(text)) {
+      warnings.push(text.slice(0, 2000))
+      warningArgs.push(Promise.all(message.args().map(arg => arg.jsonValue().catch(() => ''))).catch(() => []))
+      return
+    }
     if (/favicon|404|409 \(Conflict\)/.test(text)) return
     errors.push('console: ' + text.slice(0, 140))
   })
@@ -292,6 +319,7 @@ try {
     try { await page.waitForFunction(t => document.body.innerText.includes(t), { timeout, polling: 200 }, needle); return true } catch { return false }
   }
 
+  if (process.env.PROBE_KEY_TRACE === '1') await page.evaluateOnNewDocument(() => { window.__PROBE_KEY_TRACE__ = true })
   await page.goto(harnessUrl, { waitUntil: 'domcontentloaded' })
   await page.waitForFunction(() => window.__pageMounted === true || window.__bootFailed !== undefined, { timeout: 20000 })
   check('面板能在假宿主里挂起来', await page.evaluate(() => window.__pageMounted === true), await page.evaluate(() => window.__bootFailed ?? ''))
@@ -1580,6 +1608,32 @@ try {
 }
 
 const failed = rows.filter(row => row.ok !== true)
-if (warnings.length > 0) console.log(`warn  假宿主 React 开发版告警 ${warnings.length} 条（不计失败）：${warnings[0]}`)
+const KEY_WARN_BASELINE = 312
+if (warnings.length > 0) {
+  /* 把 React 给的组件栈归一下类：打印「哪个组件出现几次」，比看 312 行原文有用。 */
+  const resolved = await Promise.all(warningArgs)
+  const stacks = new Map()
+  for (const args of resolved) {
+    const stackText = args.map(item => String(item ?? '')).filter(item => item.includes('in ')).join(' ')
+    if (stackText === '') continue
+    const owner = /in ([A-Za-z0-9_$]+)/.exec(stackText)
+    const key = owner === null ? '(未知)' : owner[1]
+    stacks.set(key, (stacks.get(key) ?? 0) + 1)
+  }
+  console.log(`warn  假宿主 React 开发版告警 ${warnings.length} 条（不计失败）：${warnings[0].slice(0, 160)}`)
+  /* 基线哨兵：超了说明新代码又引入了缺 key 的列表；少了说明有人修掉了，跑完把基线下调。 */
+  if (warnings.length > KEY_WARN_BASELINE) {
+    failed.push({ name: `React 开发版告警 ${warnings.length} 条，超过基线 ${KEY_WARN_BASELINE}`, ok: false })
+    console.log(`FAIL  React 开发版告警 ${warnings.length} 条 > 基线 ${KEY_WARN_BASELINE}（多半是新加的列表没给 key）`)
+  } else if (warnings.length < KEY_WARN_BASELINE) {
+    console.log(`ok    React 开发版告警降到 ${warnings.length} 条（基线 ${KEY_WARN_BASELINE}）：可以下调 tools/visual/warn-baseline.json`)
+  }
+  /* 想看是谁在报警：PROBE_WARN_LOG=tmp/warn.log node …，会把完整文本（含组件栈）落盘。 */
+  const warnLog = String(process.env.PROBE_WARN_LOG ?? '')
+  if (warnLog !== '') {
+    const resolvedForLog = await Promise.all(warningArgs)
+    writeFileSync(warnLog, resolvedForLog.map((args, index) => `#${index + 1}\n` + args.map(item => String(item ?? '')).join('\n---\n')).join('\n\n========\n\n'), 'utf8')
+  }
+}
 console.log(`\n${rows.length - failed.length}/${rows.length} 通过（截图：tmp/probe/）`)
 process.exitCode = failed.length === 0 ? 0 : 1

@@ -1123,6 +1123,20 @@ panel-probe ⑦ 用真卡断言「树里的行数 > 文件数（说明目录分�
 > 现在单独收进 `warnings` 并打印一行（当前 **312 条**，全是「list 里缺 key」），不计失败；
 > 真报错仍然算失败。那 312 条本身是个待办：我们的组件在部分列表里没给 key。
 
+### 2026-11-30（夜里）：甩掉 motion（−146 kB）
+
+体积归因里 `motion-dom` 只是零散几块，实际整包 **146 kB** —— 它只为两处动画存在：轻提示的入场退场、
+日期选择器「已选日期」小条的下滑。两处都换成了 CSS（`notification.tsx` 用一次性过渡 + `scaleX` 进度条，
+`date-picker.tsx` 用 `@keyframes dsh-fade-down`）。**1,384,016 → 1,238,305 B**，距硬顶余 **358 kB**。
+真机 `toast-probe` 7/7（含自动消失）、`sweep` 7/7、`probe:panel` 103/103。
+
+### 开发版告警的基线哨兵
+
+假宿主挂 React 开发版，列表缺 key 会打告警（生产构建不打印）。当前 **312 条**，来源是 BoardUI 复制进来的
+组件内部，不是我们的列表渲染。现在 `tools/visual/warn-baseline.json` 记基线：**超过就判探针失败**，
+低于则提示下调。追查工具：`PROBE_KEY_TRACE=1`（配合未压缩构建打印缺 key 的调用点）、
+`PROBE_WARN_LOG=<path>`（把完整告警与组件栈落盘）。
+
 ### 怎么量：`npm run size:report`
 
 `tools/bundle-size.mjs` 会临时构建一份带 sourcemap 的产物（不动 `dist/`），用 mappings 把每个字节
