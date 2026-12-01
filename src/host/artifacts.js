@@ -7,6 +7,18 @@
  *   · 旧的**有正文**、新清单里又没有同名条目时保留它 —— 推卡不该顺手删证据；
  *   · 其余按新清单（顺序也按新的）。
  */
+/** 交付物登记后要不要立刻归档到云盘。
+ *
+ *  显式参数优先（true / false）；没传时看设置里的「专家登记交付物时自动归档」
+ *  （`config.feishu.autoSyncArtifacts`，默认开）。
+ *  以前这个开关**只写不读** —— 关掉也没用，归档照旧（2026-12-01 真机：用户以为关了，
+ *  云盘文件夹还在涨）。 */
+export function wantsArtifactSync(config, sync) {
+  if (sync === true) return true
+  if (sync === false) return false
+  return config?.feishu?.autoSyncArtifacts !== false
+}
+
 export function mergeArtifacts(existing, incoming) {
   const old = Array.isArray(existing) ? existing : []
   const next = Array.isArray(incoming) ? incoming : []

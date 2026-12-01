@@ -10,6 +10,7 @@ import {
   mutateReqDoc, runSuite, runTaskCases, childSignoffBlockers, runTaskQuality, saveRequirement, syncArtifact, syncRequirementArtifacts, taskExitGate, updateTask,
 } from './executor.js'
 import { accessAdmins, withAdminFallback } from './access.js'
+import { wantsArtifactSync } from './artifacts.js'
 import { parseMentions, resolveMentionTarget, runSummary } from './dispatcher.js'
 import { publishNoteMentions } from './mention-note.js'
 import { mineSkillFromCard } from './skill-mine.js'
@@ -606,7 +607,7 @@ export function registerTools(ctx, store) {
     description: 'Create (or reuse) the Feishu Drive folder of a requirement and optionally sync every deliverable under it into that folder as Markdown documents.',
     parameters: {
       id: { type: 'string', required: true, description: '需求 id 或编号（REQ-2026-001）。' },
-      sync: { type: 'boolean', description: '是否顺便把所有交付物写进这个文件夹（默认 true）。' },
+      sync: { type: 'boolean', description: '是否顺便把所有交付物写进这个文件夹（不传时按设置里的自动归档开关，默认开）。' },
     },
     async execute(args) {
       const state = store.snapshot()
@@ -618,7 +619,7 @@ export function registerTools(ctx, store) {
         return `建文件夹失败：${folder.error ?? '未知原因'}`
       }
       const lines = [`需求 ${requirement.code} 的云盘文件夹：${folder.name}`, folder.url]
-      if (args.sync !== false) {
+      if (wantsArtifactSync(state.config, args.sync)) {
         const report = await syncRequirementArtifacts(store, requirement.id)
         lines.push(`交付物归档：共 ${report.total} 件，成功 ${report.written} 件，失败 ${report.failed} 件。`)
         for (const message of report.errors) lines.push(`- ${message}`)
@@ -1409,7 +1410,7 @@ export function registerTools(ctx, store) {
       ref: { type: 'string', description: 'Path or URL (e.g. ~/dsh-workspace/docs/x.md or the MR link).' },
       content: { type: 'string', description: '交付物正文（Markdown）。写到云盘文档里的就是这段；不填就只有标题和元信息。' },
       by: { type: 'string', description: '登记人：填你自己的专家名字（例如「架构师」）。看板靠它区分 AI 产出和人手工登记。' },
-      sync: { type: 'boolean', description: '登记后是否立刻同步到飞书云盘（需求文件夹下的 .md 文档）。默认 true。' },
+      sync: { type: 'boolean', description: '登记后是否立刻同步到飞书云盘（需求文件夹下的 .md 文档）。不传时按设置里的「专家登记交付物时自动归档」（config.feishu.autoSyncArtifacts，默认开）；传 false 可单次跳过。' },
       stage: { type: 'string', description: `Which column produced it: ${STATUS_IDS.join(' / ')}` },
       status: { type: 'string', description: 'draft | delivered | accepted' },
     },
@@ -1458,7 +1459,7 @@ export function registerTools(ctx, store) {
       /* 只同步这一次动过的那一件。以前 add 不带 artifactId 时会把 40 件全部重传一遍，
          到顶那次还会因为新件被砍掉而"同步了 40 件旧货"。 */
       const wanted = action === 'remove' || touchedId === '' ? [] : (task.artifacts ?? []).filter(item => item.id === touchedId)
-      if (args.sync !== false && wanted.length > 0) {
+      if (wantsArtifactSync(store.snapshot().config, args.sync) && wanted.length > 0) {
         const notes = []
         for (const item of wanted) {
           try {
