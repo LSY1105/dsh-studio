@@ -5,6 +5,7 @@
 import {
   applyFidelityItem,
   applySpecItem,
+  designPullBack,
   pushDiffHistory,
   sanitizeDesign,
 } from './design.js'
@@ -110,6 +111,15 @@ export async function saveTaskDesign(store, taskId, incoming, by = '人') {
     if (design !== null && design.chosenId !== '' && design.chosenId !== chosenBefore) {
       const picked = (design.drafts ?? []).find(item => item.id === design.chosenId)
       task.history.push({ at: Date.now(), by: actor, status: task.status, note: `设计定案：${picked?.name ?? design.chosenId}` })
+    }
+    /* 设计被退回（或改回未评审），而卡已经越过设计闸门列：把卡退回「设计」列。
+       否则研发在等架构定稿、架构在等研发改，两边互相指向（2026-12-01 真机：p18 卡在开发中，
+       架构「方案待评审·要求修改」，研发「评审要改」，谁也不动）。 */
+    const pullBack = designPullBack(state.config, { ...task, design })
+    if (pullBack !== '' && pullBack !== task.status) {
+      const label = { pending: '还没评审', changes_requested: '要求修改' }[String(design?.status ?? '')] ?? '没有记录'
+      task.history.push({ at: Date.now(), by: actor, status: pullBack, note: `设计退回：方案${label}，先把方案定案再进开发` })
+      task.status = pullBack
     }
     task.updatedAt = Date.now()
     task.history.push({ at: task.updatedAt, by: actor, status: task.status, note: `设计评审：${design?.status ?? 'pending'}` })

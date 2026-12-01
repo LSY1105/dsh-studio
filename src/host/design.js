@@ -1,5 +1,7 @@
 // 设计评审（一期）：卡上的设计状态 + 「进开发前必须评审过」的闸门。纯函数，方便单测。
 
+import { STATUS_IDS } from './domain.js'
+
 export const DESIGN_STATUS = ['pending', 'approved', 'changes_requested']
 
 /** 一张卡最多放这么多稿：再多就不是"对比"，是没人看得完的清单。 */
@@ -165,6 +167,39 @@ export function designGate(config, task, nextStatus) {
   }
   const label = { pending: '还没评审', changes_requested: '评审要求修改' }[state] ?? '还没有设计记录'
   return { needed: true, ready: false, blockers: [`设计${label}：先把设计稿放进卡片并让评审通过（或填 override 说明原因）`] }
+}
+
+/** 设计退回：设计处于「要改 / 未评审」时，卡不该继续停在闸门列之后 ——
+ *  否则研发在等架构定稿、架构在等研发改，两边互相指向（2026-12-01 真机）。
+ *  返回要退回去的列（默认 design），不需要退返回 ''。 */
+export function designPullBack(config, task) {
+  const design = config?.design ?? {}
+  /* 从没做过设计记录的卡不追溯：闸门历来只管「推进」那一刻，存量卡不该被系统倒着拖回去。 */
+  if (task?.design === null || task?.design === undefined) return ''
+  const gateColumns = Array.isArray(design.columns) && design.columns.length > 0 ? design.columns : ['dev']
+  const rankOf = id => STATUS_IDS.indexOf(String(id ?? ''))
+  const gateRank = Math.min(...gateColumns.map(rankOf).filter(rank => rank >= 0))
+  if (!Number.isFinite(gateRank) || gateRank < 0) return ''
+  /* 注意是「<」不是「<=」：卡正好停在闸门列（默认 dev）时，方案没定案一样要退回去。 */
+  if (rankOf(task?.status) < gateRank) return ''
+  /* 闸门关着（enabled=false）也不许「方案明确要求修改」时卡继续停在研发里空转：
+     那是把双方锁死的死路 —— 研发等架构改方案，架构等研发改代码（2026-12-01 真机）。 */
+  if (design.enabled === false) {
+    return String(task?.design?.status ?? '') === 'changes_requested' ? 'design' : ''
+  }
+  const gate = designGate(config, task, gateColumns[0])
+  if (gate.needed !== true || gate.ready === true) return ''
+  return 'design'
+}
+
+/** 方案「要求修改」却想把卡推进闸门列：改成退回设计列，并给一句人话。
+ *  与 designPullBack 的区别：这个拦「正在发生的推进会」，那个兜「已经停错列」。 */
+export function designRedirect(config, task, nextStatus) {
+  if (String(task?.design?.status ?? '') !== 'changes_requested') return null
+  const design = config?.design ?? {}
+  const gateColumns = Array.isArray(design.columns) && design.columns.length > 0 ? design.columns : ['dev']
+  if (!gateColumns.includes(String(nextStatus ?? ''))) return null
+  return { status: 'design', note: '方案还在「要求修改」：这次推进改成退回「设计」列，先把方案定案再进开发' }
 }
 
 /** 请求体里到底有没有"要改设计评审"的内容。

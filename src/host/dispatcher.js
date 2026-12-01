@@ -1,5 +1,6 @@
 // ------------------------------------------------------------------ dispatcher
 import { DEFAULT_ROLES, FALLBACK_AGENT_MODEL, ROLE_IDS, SANDBOX_MODES, STATUSES, codingSummary, normalizeStrategy, worktreeRoot } from './domain.js'
+import { pullBackUnapprovedDesign } from './dispatch-guard.js'
 import { effectiveConcurrency } from './parallel-guard.js'
 import { abandonedRetry, dispatchPhase, handoffRetry, restartResume } from './dispatch-state.js'
 import { autoUnblockNote, shouldAutoUnblock } from './block-until.js'
@@ -900,18 +901,17 @@ export class Dispatcher {
       if (task.status === 'done') continue
       // 阻塞的卡停在原地等人处理，不自动往下派。
       if (task.blocked !== null && task.blocked !== undefined) {
-        /* 条件型阻塞：等人工签字 / 等子卡收口 这类可机器判断的等待，条件满足了自动解除，
-           人不用再点一次「解除」（人亲手挂的阻塞不在此列，见 block-until.js）。 */
+        /* 条件型阻塞：条件满足了自动解除（人亲手挂的阻塞不在此列，见 block-until.js）。 */
         if (await this.clearSatisfiedBlock(task)) {
           // 已解除：这一轮继续按正常流程判断是否要派
         } else continue
       }
       // 上次失败还在退避窗口里：到点再试，别每 5 秒硬撞。
       if ((Number(task.retryAt) || 0) > Date.now()) continue
+      const pulledBack = await pullBackUnapprovedDesign(this.store, task, state.config) // 设计未定案 → 退回设计列
+      if (pulledBack !== '') { this.note(`design pull-back ${task.code || task.id} → ${pulledBack}`); continue }
       const dispatch = task.dispatch ?? null
-      /* 重启续跑（dispatch.resume）的卡不受「自动派单列」白名单限制：
-         它本来就是被上次进程打断（或被重启接上的），人的意图是「接着跑完」——
-         以前这里只看白名单，于是 dev / review / accept 列里的中断卡重启后一张都不动。 */
+      // 重启续跑（dispatch.resume）不受自动列白名单限制：它本来就是被打断的卡，人的意图是接着跑完
       if (!auto.has(task.status) && dispatch?.resume !== true) continue
       const column = STATUSES.find(entry => entry.id === task.status)
       if (column === undefined) continue
@@ -921,8 +921,7 @@ export class Dispatcher {
       if (dispatch !== null && typeof dispatch === 'object' && String(dispatch.status ?? '') === String(task.status ?? '')) {
         const phase = dispatchPhase(task, { isLive: sessionId => this.hasLiveSession(sessionId) })
         if (phase === 'stalled') {
-          /* 「印记说在跑、会话其实早就没了」（issue #157）：收回来，下一轮重派。
-             清 status 之后 tick 才会重新拾起；resume 让它不受自动列白名单限制。 */
+          /* 「印记说在跑、会话其实早就没了」（issue #157）：收回来，下一轮重派。 */
           const minutes = Math.max(1, Math.round((Date.now() - (Number(dispatch.at) || Date.now())) / 60000))
           const retry = abandonedRetry(dispatch)
           await markDispatch(this.store, task.id, {
