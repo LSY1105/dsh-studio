@@ -6,12 +6,12 @@
 
 | 项 | 值 |
 | --- | --- |
-| dsh-studio | `package.json` `version: 0.24.0` |
+| dsh-studio | `package.json` `version: 0.24.1` |
 | DeepSeek Harness | `0.2.2-rc.1`（`dsh --version`） |
 | Node | `v24.22.2`（Linux 目标机）；本机 Windows `v24.19.0` |
 | 目标系统 | Ubuntu 24.04，`dsh web` 监听 `18080`，nginx `:80` 反代并注入 `dsh-auth-*` cookie |
 | 插件安装方式 | npm：`dsh plugin --profile web add @marsken/dsh-studio`；本地开发：`add link:~/dsh-studio`（profile `web`） |
-| 验证范围 | 0.24.0：派单平均分配（`planDispatch` / `balanceByAgent` / `agentShare`：多专家都有待办时按人轮流、每人 `ceil(上限/人数)` 张、先扣已在跑的、无主卡不占位）；0.23.1：交付物正文（标题里的路径自动落 `ref`、没有正文拒绝同步并写 `doc.error`、补正文自动重同步）；0.23.0：流程（设计打回回到待评审+卡回设计列、方案没定案不派研发、拆卡铺用例草稿、没登记单测拦准出）、交付物（推卡合并而非替换、只有标题且无链接=准出 blocker、看板 chip 同口径）、会话（压不动自动换代 `-g<N>`、压缩失败结构化原因、永久错误不重试）、权限（超管两个写法、开启必留管理员、本机逃生舱、`studio_access_save`、LDAP 默认角色自动登记）、设置（「同时跑几个专家」可配、价目表小数与四列、自动归档开关生效、`audit:config`）、效能（页签 4 个、每列停留不含终态、近 14 天不画 0 值、停摆同源、上下文事件按来源聚合）、数据（autoStatuses 每次加载幂等校正，不改 schema）。`npm test` 见下，`release:check` 7 项，**目标机 218 真机 `release:preflight` 22 项全过**（panel-probe 112/112、pages 56、tiers 32、fields 21、context-stats 17、drawer 15、a11y、empty 11、login 9、facts 5、cases 8、toast 7、sweep 7）。 |
+| 验证范围 | 0.24.1：工作台 KPI 跳转（卡片类 → 看板筛选 `data-issue-filter`；集成异常/AI 在跑 → 设置·集成健康；强制放行 → 效能页）、新增 `open`/`slaOverdue`/`pipelineFailed` 三种看板筛选且只算未完成、panel-probe ①d/①e。0.24.0：派单平均分配（`planDispatch` / `balanceByAgent` / `agentShare`：多专家都有待办时按人轮流、每人 `ceil(上限/人数)` 张、先扣已在跑的、无主卡不占位）；0.23.1：交付物正文（标题里的路径自动落 `ref`、没有正文拒绝同步并写 `doc.error`、补正文自动重同步）；0.23.0：流程（设计打回回到待评审+卡回设计列、方案没定案不派研发、拆卡铺用例草稿、没登记单测拦准出）、交付物（推卡合并而非替换、只有标题且无链接=准出 blocker、看板 chip 同口径）、会话（压不动自动换代 `-g<N>`、压缩失败结构化原因、永久错误不重试）、权限（超管两个写法、开启必留管理员、本机逃生舱、`studio_access_save`、LDAP 默认角色自动登记）、设置（「同时跑几个专家」可配、价目表小数与四列、自动归档开关生效、`audit:config`）、效能（页签 4 个、每列停留不含终态、近 14 天不画 0 值、停摆同源、上下文事件按来源聚合）、数据（autoStatuses 每次加载幂等校正，不改 schema）。`npm test` 见下，`release:check` 7 项，**目标机 218 真机 `release:preflight` 22 项全过**（panel-probe 112/112、pages 56、tiers 32、fields 21、context-stats 17、drawer 15、a11y、empty 11、login 9、facts 5、cases 8、toast 7、sweep 7）。 |
 | 兼容声明 | `engines.dsh: ">=0.2.2-rc.1"`、`dsh.compatibility.dshReleases: { "0.2.2-rc.1+": "compatible" }` |
 
 > 结论：只在 **0.2.2-rc.1** 上做过端到端验证。0.2.2 正式版、以及 `<0.2.2` 均未验证。
