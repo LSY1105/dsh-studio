@@ -61,7 +61,7 @@ STUDIO_TOKEN=$(sudo journalctl -u dsh-web -n 50 | grep -o 'token=[A-Za-z0-9_-]*'
 
 > `tools/deploy.mjs` 会打印 `version=` / `restart=` / `active=` / `files=` / `state=`：
 > `active` 不是 active 退出 1；**文件传上去了但服务没重启退出 4**（key 模式下 sudo 要密码时就是这种）。
-> 只想传文件不重启用 `--no-restart`。元数据（`package.json` / `cordis.patch.yml` / `icon.svg` / `README.md` / `locale/*.json`）现在跟主文件一起传。
+> 只想传文件不重启用 `--no-restart`。**重启别用 `pgrep -f "dsh --profile web" | head -1`**：你自己的 SSH 命令行里就含这串，`pgrep` 可能先命中它，于是「kill 成功、服务没重启、部署看着 green」——2026-12-01 就这么把一次改动验证成了旧代码。取监听端口的进程最稳：`PID=$(ss -ltnp | grep ":18080" | grep -o "pid=[0-9]*" | cut -d= -f2)`，或者用 `systemctl restart dsh-web`。元数据（`package.json` / `cordis.patch.yml` / `icon.svg` / `README.md` / `locale/*.json`）现在跟主文件一起传。
 > 它依赖 `ssh2`（devDependency，只给部署用，不进插件运行时）；`tools/mock-gitlab.mjs` 是本地 GitLab 打桩（三个接口，3 文件 / 3 提交），配合 `tools/verify-gitlab-facts.mjs` 可以在没有真实令牌时把「MR 事实 → 与自报值对账」整条链跑通：`node tools/mock-gitlab.mjs` + `STUDIO_BASE=<host> node tools/verify-gitlab-facts.mjs`。
 
 `tools/visual/smoke.mjs` 依赖 `puppeteer-core`（同样只在 devDependencies 里），浏览器用系统 Chrome，可用 `CHROME_PATH` 指定。
