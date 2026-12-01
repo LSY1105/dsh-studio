@@ -1,4 +1,5 @@
 import { sanitizeAccess } from '../domain.js'
+import { accessAdmins, withAdminFallback } from '../access.js'
 import { applySeedImport, buildSeedExport, parseSeedImport } from '../seed-package.js'
 const INJECTED = ["applyConfig","checkToolAccess","getSkills","getWorkspaceRegistry","operatorFromSessionId","operatorOf","publicState","readJsonBody","sendJson"]
 let host = {
@@ -180,6 +181,14 @@ if (method === 'POST' && route === '/access/save') {
         known.add(name.toLowerCase())
         access.members.push({ name, role: 'member' })
       }
+      /* 只登记成 member 是不够的：名单里没有一个 admin 时，连「关掉这个开关」都会被拦
+         （issue #241 的实测库就是 9 个成员 / 0 个管理员）。这里把点开关的人登记成管理员。 */
+      access.members = withAdminFallback(access.members, String(req?.studioActor ?? '').trim())
+    }
+    /* 任何一次保存后，只要还开着权限，就必须至少有一个管理员 —— 否则这份配置会自锁。 */
+    if (access.enabled === true) {
+      const guarded = withAdminFallback(access.members, String(req?.studioActor ?? '').trim())
+      if (guarded !== access.members) access.members = sanitizeAccess({ members: guarded }).members
     }
     state.config.access = access
   })
@@ -189,6 +198,14 @@ if (method === 'POST' && route === '/access/save') {
 if (method === 'POST' && route === '/access/delete') {
   const body = await host.readJsonBody(req)
   const name = String(body.name ?? '').trim().toLowerCase()
+  const accessNow = store.snapshot().config.access
+  const target = (accessNow.members ?? []).find(item => String(item.name).toLowerCase() === name)
+  /* 删掉最后一个管理员 = 自锁：之后连「关掉成员权限」和「把别人设成管理员」都做不了
+     （只能本机逃生舱 / 本地超管）。直接拒绝，并说清先做什么。 */
+  if (accessNow.enabled === true && target?.role === 'admin' && accessAdmins(accessNow).length <= 1) {
+    host.sendJson(res, 400, { ok: false, code: 'last_admin', error: '这是名单里最后一个管理员：先把别人设为管理员，或先关闭「成员权限」，再移除' })
+    return true
+  }
   await store.mutate(state => {
     state.config.access.members = state.config.access.members.filter(item => item.name.toLowerCase() !== name)
   })

@@ -33,7 +33,7 @@ import { withClarifyHistoryItem } from './src/host/acceptance.js'
 import { auditSummary, sanitizeAuditEntry } from './src/host/audit.js'
 import { workloadOf } from './src/host/workload.js'
 import { nextCodeForTask } from './src/host/task-code.js'
-import { accessLevelFor, checkAccess, isCrossSiteRequest, isLoopbackRequest, isReadOnlyPost, needsConfirm, needsLocalSource, trustOutcomeFor } from './src/host/access.js'
+import { accessEscapeHatch, accessLevelFor, checkAccess, isCrossSiteRequest, isLoopbackRequest, isReadOnlyPost, needsConfirm, needsLocalSource, trustOutcomeFor } from './src/host/access.js'
 import { Dispatcher, RUN_LOG, attachRunLog, claimDispatchLock, clearAgentFailure, configureDispatcher, noteAgentFailure, parseMentions, runSummary } from './src/host/dispatcher.js'
 import { worktreeBaseFor } from './src/host/dispatch-cwd.js'
 import { mirrorCards } from './src/host/bitable.js'
@@ -2334,12 +2334,8 @@ function registerRoutes(webCtx, store, ctx, getDispatcher = () => undefined) {
        而 /state 的 ETag 就是 revision —— 于是每开一次卡片抽屉，所有在线客户端的
        304 缓存全部失效、下一次轮询拉整包。读操作不该留下写痕迹。 */
     const summary = readOnlyPost || method !== 'POST' || req.__studioBody === undefined ? '' : auditSummary(req.__studioBody)
-    /* 权限模型默认没开（access.enabled=false）。这种部署下，admin 级操作
-       （市场安装、快照恢复、成员权限、配置写入…）以前对任何能连到这个端口的人开放，
-       等于匿名超管。这里把 admin 级操作限制在回环来源；普通业务读写不受影响，
-       所以现在的使用体验不变。要多人协同时去「设置 → 权限与审计」开启登录。 */
-    /* 未启用登录时，插件安装/卸载、快照恢复、以及审计类导出只允许本机来源；
-       其余管理操作照旧（详见 src/host/access.js 的 needsLocalSource）。 */
+    /* 没开登录时 admin 级操作（装插件/恢复快照/改权限…）只允许本机来源，其余照旧
+       （判据见 src/host/access.js 的 needsLocalSource）。多人协作去「设置 → 权限与审计」开登录。 */
     if (needsLocalSource(route, level, store.snapshot().config) && !isLoopbackRequest(req)) {
       await recordAudit(store, { by: operator, route, level, status: 403, ok: false, summary: '敏感操作只允许本机来源' })
       sendJson(res, 403, { ok: false, code: 'local_only', error: '未启用登录时，插件安装/卸载、快照恢复与审计导出只允许在服务器本机（127.0.0.1）执行。要在局域网里做这些，请先到「设置 → 权限与审计」开启登录。' })
@@ -2357,7 +2353,11 @@ function registerRoutes(webCtx, store, ctx, getDispatcher = () => undefined) {
       return
     }
     const trusted = typeof req.studioActor === 'string' && req.studioActor.trim() !== ''
-    const denied = checkAccess(store.snapshot().config, operator, level, trusted)
+    let denied = checkAccess(store.snapshot().config, operator, level, trusted)
+    if (accessEscapeHatch({ denial: denied, route, loopback: isLoopbackRequest(req), config: store.snapshot().config })) {
+      denied = null
+      await recordAudit(store, { by: operator, route, level, status: 200, ok: true, summary: '成员权限自锁：本机逃生舱放行' })
+    }
     if (denied !== null) {
       await recordAudit(store, { by: operator, route, level, status: 403, ok: false, summary: `${denied}${summary === '' ? '' : ` | ${summary}`}` })
       sendJson(res, 403, { ok: false, error: denied })

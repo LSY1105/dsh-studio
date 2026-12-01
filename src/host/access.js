@@ -32,6 +32,44 @@ export function accessLevelFor(route, method) {
   return ADMIN_ROUTES.has(route) ? 'admin' : 'write'
 }
 
+/** 本地超管的两个写法：登录本地超管后会话身份是「超级管理员」；
+ *  没锁门（未开必须登录）时 resolveActor 用的是「超管 admin」。
+ *  两边必须是同一个豁免 —— 否则平台自己的默认身份既不是超管、也多半不在名单里，
+ *  一次「启用成员权限」就把整站写能力锁死（issue #241）。 */
+export const SUPER_ADMIN_NAMES = new Set(['超级管理员', '超管 admin'])
+
+/** 名单里的管理员。 */
+export function accessAdmins(access) {
+  const members = Array.isArray(access?.members) ? access.members : []
+  return members.filter(item => String(item?.role ?? '') === 'admin')
+}
+
+/** 自锁配置：已启用成员权限，却一个管理员都没有 ——
+ *  这时任何写操作（包括「关掉这个开关」本身）都会被 403，只能靠本机逃生舱或本地超管。 */
+export function accessLockedOut(config) {
+  const access = config?.access ?? {}
+  if (access.enabled !== true) return false
+  return accessAdmins(access).length === 0
+}
+
+/** 开启成员权限 / 保存名单时兜一个管理员：没人的话把当前操作者放进去。
+ *  纯函数，返回新的 members（不修改入参）。 */
+export function withAdminFallback(members, operator) {
+  const list = Array.isArray(members) ? members : []
+  if (accessAdmins({ members: list }).length > 0) return list
+  const name = String(operator ?? '').trim() || '超级管理员'
+  return [...list, { name, role: 'admin' }]
+}
+
+/** 本机逃生舱（issue #241）：配置自锁时，本机来源可以改 /access/save 把它救回来。
+ *  只在「启用了成员权限、却一个管理员都没有」这个坏状态下返回 true，平时不改变任何判权。 */
+export function accessEscapeHatch(input) {
+  if (input?.denial === null || input?.denial === undefined) return false
+  if (String(input?.route ?? '') !== '/access/save') return false
+  if (input?.loopback !== true) return false
+  return accessLockedOut(input?.config)
+}
+
 /** 权限判定，返回 null 表示放行，否则返回给人看的原因。
  *  `trusted` = 这个 operator 是服务端认定的身份（登录会话 / 本地超管）还是请求头自报的。
  *  只有可信身份才认「超级管理员」豁免，否则加个 x-studio-user 头就能过全部写权限；
@@ -40,7 +78,7 @@ export function checkAccess(config, operator, level, trusted = false) {
   const access = config?.access ?? { enabled: false, members: [] }
   if (access.enabled !== true) return null
   const raw = String(operator ?? '').trim()
-  if (trusted === true && raw === '超级管理员') return null
+  if (trusted === true && SUPER_ADMIN_NAMES.has(raw)) return null
   const name = raw.toLowerCase()
   const member = access.members.find((item) => {
     const ids = [item.id, item.name].map((value) => String(value ?? '').trim().toLowerCase()).filter(Boolean)
@@ -49,7 +87,9 @@ export function checkAccess(config, operator, level, trusted = false) {
   if (member === undefined) {
     // 名单外的人还能看（否则名字对不上就直接进不去），但一个写操作都不许做。
     if (level === 'read') return null
-    return `「${operator}」不在成员名单里：让管理员到「设置 → 权限与审计」把你加进去，或用页头的「我是…」换个名字`
+    /* 以前这里还写着「或用页头的『我是…』换个名字」—— 那个控件在产品里不存在（issue #241）。
+       现在只说真能做的事：让管理员加你；名单里没有管理员时，本机打开面板可以直接关掉成员权限。 */
+    return `「${operator}」不在成员名单里：让管理员到「设置 → 权限与审计」把你加进去；如果名单里没有任何管理员，本机打开面板可以直接关闭「成员权限」`
   }
   const rank = ROLE_LEVEL[member.role] ?? 0
   if ((LEVEL_RANK[level] ?? 0) > rank) {
