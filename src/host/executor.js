@@ -16,7 +16,7 @@ import { nextCodeForTask } from './task-code.js'
 import { requirementGate, requirementMatrix, requirementProgress } from './requirement-gate.js'
 export { requirementGate, requirementMatrix, requirementProgress }
 import { casesOfTasks, impactSummary } from './impact.js'
-import { mergeArtifacts } from './artifacts.js'
+import { artifactSyncBlocker, mergeArtifacts } from './artifacts.js'
 import { designGate, designGateOffNote, designRedirect } from './design.js'
 import { requirementFolderNameOf } from './drive-folders.js'
 import { larkUploadArgs } from './lark-upload.js'
@@ -1184,6 +1184,17 @@ async function syncArtifactToFeishu(store, taskId, artifactId) {
   }
   const name = artifactFileName(task, artifact)
   const filled = { ...artifact, content: await artifactBody(task, artifact, state.config) }
+  /* 没有正文就别往云盘里造一份空文档（真机：4 份已归档的交付物，云盘里只有标题 + 一句「还没有正文」）。
+     报错留痕，人去补正文；补完点同步就会被覆盖更新。 */
+  const blocked = artifactSyncBlocker(filled.content)
+  if (blocked !== '') {
+    const reason = blocked
+    await store.mutate(draft => {
+      const row = (draft.tasks.find(item => item.id === task.id)?.artifacts ?? []).find(item => item.id === artifact.id)
+      if (row !== undefined) row.doc = { ...(row.doc ?? {}), error: reason, at: Date.now() }
+    })
+    throw new Error(reason)
+  }
   const body = artifactMarkdown(task, filled, requirement)
   const tmpDir = join(host.dshHomePath('tmp'), `artifact-${artifact.id}`)
   await mkdir(tmpDir, { recursive: true })
