@@ -7,6 +7,7 @@ import { StatCard, ChartCard, BarRow } from '../../boardui/chart-card'
 import { TaskList, TaskRow } from '../../boardui/task-list'
 import { Button, Select } from '../../boardui/index'
 import { EmptyState } from '../../boardui/empty-state'
+import { ContextStats } from '../context-stats.js'
 import { Meter } from '../../components/base/meter/meter'
 import { PAGE, PANEL, PANEL_HEAD, PANEL_BODY, STICKY } from './layout.js'
 
@@ -185,6 +186,11 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
   const renderContextDetail = () => {
     if (ctxDetail === null) return h('div', { className: `${HINT} ${CTX_DETAIL}` }, '正在算这次会话的上下文构成…')
     if (ctxDetail.ok !== true) return h('div', { className: `${HINT} ${CTX_DETAIL}` }, ctxDetail.error ?? '读不到')
+    /* 宿主侧现在会给完整画像（Token 统计 / 耗时 / 当前上下文 / 时间线 / 浏览器 / 事件）；
+       老接口只有 breakdown 时退回下面那套四类体积占比，不让页面变空。 */
+    if (ctxDetail.profile !== null && ctxDetail.profile !== undefined) {
+      return h('div', { className: CTX_DETAIL }, h(ContextStats, { profile: ctxDetail.profile }))
+    }
     const data = ctxDetail.breakdown ?? {}
     const parts = Array.isArray(data.parts) ? data.parts : []
     const head = '最近一次会话 ' + fmtTime(Math.round(data.at)) + ' · 峰值 ' + Math.round(data.peak / 1000) + 'k / 窗口 ' + Math.round((data.window ?? 0) / 1000) + 'k（' + (data.percent ?? 0) + '%）· 全程约 ' + Math.round(data.approxTokens / 1000) + 'k token'
@@ -251,7 +257,9 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
     const totals = contexts?.totals ?? {}
     const rows = Array.isArray(contexts?.rows) ? contexts.rows : []
     const head = h('div', { className: PANEL_HEAD }, '上下文洞察（每个专家）',
-      h('span', { className: HINT, style: { marginLeft: 'auto' } }, contexts === null ? '正在读会话日志…' : '点开一行看这次会话被什么占满'))
+      h('span', { className: HINT, style: { marginLeft: 'auto' } }, contexts === null
+        ? '正在读会话日志…'
+        : '点开一行看 Token 统计 / 耗时统计 / 当前上下文 / 时间线 / 注入事件'))
     const chip = (label, text, warn) => h('div', { className: CTX_CHIP },
       h('span', { className: HINT, style: { fontSize: 11 } }, label),
       h('span', { style: { fontSize: 15, fontWeight: 600, color: warn ? 'var(--color-status-rose-text)' : 'inherit' } }, text))

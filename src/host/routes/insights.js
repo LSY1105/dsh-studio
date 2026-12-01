@@ -2,7 +2,7 @@ import {
   buildDashboard,
 } from '../executor.js'
 import { runSummary } from '../dispatcher.js'
-import { collectSessionUsage, aggregateUsage } from '../session-usage.js'
+import { collectSessionUsage, aggregateUsage, readSessionProfile } from '../session-usage.js'
 import { aggregateContext, breakdownContext } from '../context-insight.js'
 import { costOf } from '../usage.js'
 import { queryLedger, EVENT_LEDGER_SIDE_KEY } from '../event-ledger.js'
@@ -58,8 +58,11 @@ if (method === 'POST' && route === '/contexts') {
     // 单个专家的最近一次会话：峰值窗口 + 四类内容的体积占比（系统提示来自平台配置，其余按日志体积估算）
     const body = await host.readJsonBody(req)
     const expert = String(body.expert ?? '')
+    const wantedTask = String(body.taskId ?? '').trim()
     const sessions = await collectSessionUsage()
-    const mine = sessions.filter(item => item.expert === expert).sort((a, b) => Number(b.at) - Number(a.at))
+    const mine = sessions
+      .filter(item => item.expert === expert && (wantedTask === '' || String(item.taskId ?? '') === wantedTask))
+      .sort((a, b) => Number(b.at) - Number(a.at))
     if (mine.length === 0) {
       host.sendJson(res, 200, { ok: false, error: '这个专家还没有会话记录' })
       return true
@@ -68,10 +71,16 @@ if (method === 'POST' && route === '/contexts') {
     // 派单收尾时抓到的引擎计量（tokenMeasurement）优先给真实数字
     const card = (store.snapshot().tasks ?? []).find(item => item.id === mine[0].taskId)
     const anchor = card?.insight?.data?.anchor?.usage ?? null
+    /* 完整画像：Token 统计 / 耗时统计 / 当前上下文 / 时间线 / 事件（效能页「上下文」里点开一行看的就是它）。
+       读不出来时给 null —— 前端会退回旧的四类体积占比，而不是显示空白。 */
+    const profile = await readSessionProfile(mine[0].file).catch(() => null)
     host.sendJson(res, 200, {
       ok: true,
       expert,
       sessions: mine.length,
+      taskId: String(mine[0].taskId ?? ''),
+      sessionId: String(profile?.sessionId ?? ''),
+      profile,
       breakdown: breakdownContext(mine[0], String(expertConfig.prompt ?? '').length),
       engine: anchor === null ? null : { total: Number(anchor.totalTokens ?? 0), input: Number(anchor.inputTokens ?? 0), output: Number(anchor.outputTokens ?? 0), cacheRead: Number(anchor.cacheReadTokens ?? 0), at: Number(card?.insight?.at ?? 0) },
     })
