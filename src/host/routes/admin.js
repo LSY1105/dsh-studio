@@ -49,10 +49,11 @@ if (method === 'POST' && route === '/seed/import') {
   const library = host.getSkills?.()
   const skillsNow = typeof library?.list === 'function' ? library.list() : (Array.isArray(store.snapshot().skills) ? store.snapshot().skills : [])
   const stateNow = store.snapshot()
-  const incoming = { seedVersion: parsed.seed.seedVersion, experts: parsed.seed.experts, skills: parsed.seed.skills }
-  const merged = applySeedImport({ experts: Array.isArray(stateNow?.config?.experts) ? stateNow.config.experts : [], skills: skillsNow, config: stateNow?.config ?? {} }, incoming, { mode: mode === 'skip' ? 'merge' : mode })
+  const incoming = { seedVersion: parsed.seed.seedVersion, experts: parsed.seed.experts, skills: parsed.seed.skills, teams: parsed.seed.teams }
+  const merged = applySeedImport({ experts: Array.isArray(stateNow?.config?.experts) ? stateNow.config.experts : [], skills: skillsNow, teams: Array.isArray(stateNow?.config?.teams) ? stateNow.config.teams : [], config: stateNow?.config ?? {} }, incoming, { mode: mode === 'skip' ? 'merge' : mode })
   await store.mutate(state => {
     state.config.experts = merged.experts
+    state.config.teams = merged.teams
     state.seed = merged.seed
   })
   if (typeof library?.mutate === 'function') {

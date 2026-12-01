@@ -1,0 +1,14 @@
+{
+  "note": "内置专家团种子：库里没有同 id / 同名的团才补，不覆盖用户改过的成员与描述。成员只能写**内置专家 id**——注意 cleanId 会把过短的 id 换成稳定哈希（测试工程师在种子里的 id 是 expert-d3c58341，不是 qa），自建专家的 id（expert-xxxx 但库里没有）换台机器就不存在了。applySeed 落库前还会按当时的名册再过滤一遍，一个成员都对不上的团不会建。",
+  "teams": [
+    {
+      "id": "delivery",
+      "name": "交付专家团",
+      "emoji": "👥",
+      "description": "从需求澄清到验收的全流程协作：产品澄清 → 架构方案 → 研发实现 → 测试验证",
+      "members": ["product", "architect", "dev", "expert-d3c58341"],
+      "lead": "architect",
+      "enabled": true
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
-  "seedVersion": 3,
-  "note": "内置专家种子：库里没有同 id 专家时才导入，不覆盖用户改过的 prompt。skills 指向 seeds/skills 下真实沉淀的技能（seedVersion 3：本机 33 + 218 上 3 个通用 + 40 个可迁移方法论，共 76 个）。",
+  "seedVersion": 4,
+  "note": "内置专家种子：库里没有同 id 专家时才导入，不覆盖用户改过的 prompt。skills 指向 seeds/skills 下真实沉淀的技能（seedVersion 3：本机 33 + 218 上 3 个通用 + 40 个可迁移方法论，共 76 个）。seedVersion 4：种子开始带专家团（seeds/teams.json 的「交付专家团」），老库也会补上缺的那个团。",
   "experts": [
     {
       "id": "product",
