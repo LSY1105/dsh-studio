@@ -708,6 +708,24 @@ export function HealthPanel({ state, config, onChanged }) {
      以前这里读 state.agents，永远是 undefined —— 于是锁信息不显示、日志区永远写着
      「还没有派单日志」。改成挂载时拉一次，并给一个手动刷新入口。 */
   const [agents, setAgents] = React.useState({})
+  const [concurrencyDraft, setConcurrencyDraft] = React.useState(() => String(config?.agents?.maxConcurrent ?? 2))
+  const [concurrencyNote, setConcurrencyNote] = React.useState(null)
+  const saveConcurrency = async () => {
+    const value = Math.min(8, Math.max(1, Math.trunc(Number(concurrencyDraft)) || 1))
+    setConcurrencyDraft(String(value))
+    if (value === (Number(config?.agents?.maxConcurrent) || 2)) return
+    try {
+      await api('/config', { agents: { maxConcurrent: value } })
+      setConcurrencyNote(`已保存：最多 ${value} 个专家同时跑`)
+      await onChanged()
+      await loadAgents()
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause)
+      setConcurrencyNote(detail)
+      toast(detail, 'error')
+    }
+  }
+
   const loadAgents = React.useCallback(async () => {
     try {
       const out = await api('/agents')
@@ -835,6 +853,17 @@ export function HealthPanel({ state, config, onChanged }) {
         kv('并发占用', String(agents.isolationWarning ?? '') === ''
           ? `${(agents.running ?? []).length} / ${agents.maxConcurrent ?? '—'}`
           : `${(agents.running ?? []).length} / ${agents.effectiveMaxConcurrent ?? 1}（配置 ${agents.maxConcurrent ?? '—'}，已降级）`),
+        /* 同时跑几个专家：以前只能改库/打 /config，设置里一个输入框都没有。 */
+        h('div', { className: 'flex min-w-0 flex-wrap items-center gap-2', 'data-agent-concurrency': '' },
+          h('span', { className: 'shrink-0 text-caption-2-medium text-text-tertiary' }, '同时跑几个专家'),
+          h(TextField, {
+            type: 'number', min: 1, max: 8, 'aria-label': '同时跑几个专家（并发上限）',
+            value: String(concurrencyDraft), style: { width: 88 },
+            onChange: event => setConcurrencyDraft(event.target.value),
+            onBlur: () => void saveConcurrency(),
+          }),
+          h('span', { className: HINT }, '1–8；并发 > 1 需要卡级 worktree 隔离，否则会自动降到 1'),
+          concurrencyNote === null ? null : h('span', { className: HINT, 'data-agent-concurrency-note': '' }, concurrencyNote)),
         kv('最近一轮', when(agents.lastTickAt)),
         kv('最近错误', String(agents.lastError ?? '') === '' ? '无' : String(agents.lastError)),
       ),
