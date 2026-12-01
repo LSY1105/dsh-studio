@@ -60,6 +60,7 @@ export const TOOL_ACCESS = {
   /** 需求对话澄清：只读（不写库），与面板里的 /requirement/assist 一致，只读成员也能用。 */
   studio_requirement_assist: 'read',
   studio_config_set: 'admin',
+  studio_access_save: 'admin',
   studio_release_publish: 'admin',
   studio_release_save: 'admin',
   studio_release_gray: 'admin',
