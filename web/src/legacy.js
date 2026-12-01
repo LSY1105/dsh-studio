@@ -1931,7 +1931,7 @@ function installKeyboardActivation() {
               h(Board, { state, initialProject: boardProject, initialIssue: boardIssue, onWip: async (status, current) => { const raw = await promptDialog(`这一列的 WIP 上限（0 = 不限，最多 50）`, { title: 'WIP 上限', defaultValue: String(current) }); if (raw === null) return; const value = Math.min(50, Math.max(0, Math.trunc(Number(String(raw).trim()) || 0))); try { await api('/columns/wip', { status, wip: value }); toast(value === 0 ? '已取消 WIP 上限' : `WIP 上限设为 ${value}`); await reload() } catch (cause) { toast(cause instanceof Error ? cause.message : String(cause), 'error') } }, onCreate: () => setCreating(true), onMove: moveTask, onOpen: setOpenId }),
             )
           : tab === 'dashboard'
-            ? h(DashboardPage, { state, onOpenRequirement: () => setTab('requirements'), onOpenRelease: () => setTab('releases'), onOpenTask: setOpenId, onOpenBoard: filter => { setBoardIssue(String(filter?.issue ?? '')); setBoardProject(''); setTab('board') }, onOpenCases: () => setTab('cases') })
+            ? h(DashboardPage, { state, onOpenRequirement: () => setTab('requirements'), onOpenRelease: () => setTab('releases'), onOpenTask: setOpenId, onOpenBoard: filter => { setBoardIssue(String(filter?.issue ?? '')); setBoardProject(''); setTab('board') }, onOpenTarget: target => { if (target?.tab === 'settings') { setSettingsSection(String(target.section ?? 'health')); setTab('settings'); return } switchTab(String(target?.tab ?? 'board')) }, onOpenCases: () => setTab('cases') })
           : tab === 'requirements'
             ? h(RequirementsPage, { state, onOpenTask: setOpenId, onChanged: reload, createSignal: newReq, focusReq })
             : tab === 'cases'

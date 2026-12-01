@@ -25,7 +25,7 @@ const LABEL = 'text-caption-1-medium text-text-secondary'
    到 xl 再恢复 1 列。这是有意的，不是「数量与列数不匹配」的补丁。 */
 const KPI_GRID = 'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5 sm:[&>*:last-child]:col-span-2 xl:[&>*:last-child]:col-span-1'
 
-export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onOpenRequirement, onOpenRelease }) {
+export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onOpenRequirement, onOpenRelease, onOpenTarget }) {
   const { h, React, api, toast } = client()
   const [data, setData] = React.useState(null)
   const [regression, setRegression] = React.useState(null)
@@ -84,7 +84,10 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
   /* KPI 卡以前点了没反应（数字很刺眼但进不去）。现在整块可点、可键盘触发，落到看板。 */
   /* 第 5 个参数 issue：这张卡点下去要落到「筛好的看板」（逾期/停摆/准出被拦/未挂需求），
      否则点进去等于没点。 */
-  const kpi = (label, value, hint, warn, issue) => onOpenBoard === undefined
+  /* 最后两个参数二选一：issue = 落到「筛好的看板」，goto = 这个数字根本不在卡片上
+     （集成异常是全局健康、强制放行在效能页、AI 在跑是派单运行态），别硬塞进看板筛选。 */
+  const kpiTarget = (issue, goto) => (issue !== undefined ? { issue } : (goto !== undefined ? { goto } : undefined))
+  const kpi = (label, value, hint, warn, issue, goto) => (onOpenBoard === undefined && onOpenTarget === undefined)
     ? h(StatCard, { key: label, className: 'h-full', label, value: String(value ?? 0), hint, warn: warn === true })
     : h('div', {
       key: label,
@@ -92,12 +95,15 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
       tabIndex: 0,
       'data-kpi-link': label,
       className: 'min-w-0 cursor-pointer rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring',
-      onClick: () => onOpenBoard(issue === undefined ? undefined : { issue }),
+      onClick: () => { const target = kpiTarget(issue, goto); if (target?.issue !== undefined) { onOpenBoard?.({ issue: target.issue }); return } if (target?.goto !== undefined) { onOpenTarget?.(target.goto); return } onOpenBoard?.() },
       onKeyDown: event => {
         if (event.key !== 'Enter' && event.key !== ' ') return
         event.preventDefault()
         /* 键盘触发要和点击落到同一处：以前这里丢了 issue，回车进去是全量看板。 */
-        onOpenBoard(issue === undefined ? undefined : { issue })
+        const target = kpiTarget(issue, goto)
+        if (target?.issue !== undefined) { onOpenBoard?.({ issue: target.issue }); return }
+        if (target?.goto !== undefined) { onOpenTarget?.(target.goto); return }
+        onOpenBoard?.()
       },
     }, h(StatCard, { className: 'h-full', label, value: String(value ?? 0), hint, warn: warn === true }))
   const taskRow = (item) => h(TaskRow, {
@@ -164,14 +170,14 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
     h('div', { className: 'flex min-w-0 flex-col gap-2', 'data-stat-section': 'background' },
       h('div', { className: 'text-caption-1-medium text-text-tertiary' }, '整体情况'),
       h('div', { className: KPI_GRID },
-        kpi('在办卡', data.scope.open, `共 ${data.scope.tasks} 张`),
+        kpi('在办卡', data.scope.open, `共 ${data.scope.tasks} 张`, false, 'open'),
         /* 这张卡读的是卡上缓存的 MR 流水线状态（最近一次「从 GitLab 核对」写进来的），
            不是每次刷新都去问 GitLab —— 说清楚，免得 CI 红了却以为面板没反应。 */
         kpi('流水线失败', risks.pipelineFailed, '以最近一次「从 GitLab 核对」为准', risks.pipelineFailed > 0, 'pipelineFailed'),
-        kpi('集成异常', risks.integrationsBroken, '飞书/GitLab/云盘/隔离 · 以最近一次真实调用为准', risks.integrationsBroken > 0),
+        kpi('集成异常', risks.integrationsBroken, '飞书/GitLab/云盘/隔离 · 以最近一次真实调用为准', risks.integrationsBroken > 0, undefined, { tab: 'settings', section: 'health' }),
         // 强制放行是逃生舱：30 天内用超了就摆在这里，别让它变成默认操作。
-        kpi('强制放行', risks.overrideOver ?? 0, `近 30 天 · 上限 ${risks.overrideMax ?? 3} 次`, (risks.overrideOver ?? 0) > 0),
-        kpi('AI 在跑', ai.running, `今天派单 ${ai.todayRuns} 次`),
+        kpi('强制放行', risks.overrideOver ?? 0, `近 30 天 · 上限 ${risks.overrideMax ?? 3} 次`, (risks.overrideOver ?? 0) > 0, undefined, { tab: 'analytics' }),
+        kpi('AI 在跑', ai.running, `今天派单 ${ai.todayRuns} 次`, false, undefined, { tab: 'settings', section: 'health' }),
       ),
     ),
     h('div', { className: PANEL, 'data-flow-panel': '' },
