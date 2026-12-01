@@ -608,7 +608,18 @@ export async function handleTaskRoute({ method, route, req, res, store, url }) {
       task.updatedAt = Date.now()
       return task
     })
-    const task = snapshot.tasks.find(entry => entry.id === id)
+    let task = snapshot.tasks.find(entry => entry.id === id)
+    /* 补了正文就顺手重同步一次：以前改正文不会更新云盘里那份（还是「还没有正文」），
+       人得自己再点一次同步，忘了就永远是空的（2026-12-01 真机 4 份空文档）。 */
+    const incomingContent = body.patch?.content ?? body.artifact?.content ?? body.content
+    const target = (task?.artifacts ?? []).find(item => item.id === String(body.artifactId ?? ''))
+    if (action === 'update' && incomingContent !== undefined && String(incomingContent).trim() !== ''
+      && target !== undefined && String(target.doc?.token ?? '') !== '') {
+      try {
+        await host.syncArtifact(store, id, target.id)
+        task = store.snapshot().tasks.find(entry => entry.id === id)
+      } catch { /* 同步失败的原因已经写进 doc.error，改正文本身不该失败 */ }
+    }
     host.sendJson(res, 200, { ok: true, task, state: host.publicState(store) })
     return true
   }

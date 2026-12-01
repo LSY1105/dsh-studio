@@ -5,6 +5,7 @@ import { sanitizeArtifactDocs, sanitizeDocsConfig } from './doc-sink.js'
 // 面板/配置补丁也要能清洗它（index.js 从 domain 取这批 sanitize*）
 export { sanitizeProjectFolders }
 import { sanitizeAcceptanceItem } from './acceptance.js'
+import { refFromTitle } from './artifacts.js'
 import { ACCESS_ROLES, sanitizeUsers } from './users.js'
 import { sanitizeAudit, sanitizeAuditEntry } from './audit.js'
 export { ACCESS_ROLES, sanitizeUsers }
@@ -1170,6 +1171,7 @@ export function sanitizeArtifact(raw, index) {
     if (cleaned.length >= 2) title = cleaned.slice(0, 200)
   }
   if (title.length === 0) return undefined
+  if (ref === '') ref = refFromTitle(rawTitle) // 标题里写着路径就捞进 ref，正文才读得回来
   const kind = ARTIFACT_KINDS.includes(String(raw.kind)) ? String(raw.kind) : 'other'
   const status = ARTIFACT_STATUS.includes(String(raw.status)) ? String(raw.status) : 'delivered'
   const stage = STATUS_IDS.includes(String(raw.stage)) ? String(raw.stage) : ''

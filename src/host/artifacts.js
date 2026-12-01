@@ -7,6 +7,37 @@
  *   · 旧的**有正文**、新清单里又没有同名条目时保留它 —— 推卡不该顺手删证据；
  *   · 其余按新清单（顺序也按新的）。
  */
+/** 同步前的前置检查：没有正文就别往云盘造空文档。
+ *  返回空串 = 可以同步；否则返回给人看的原因（调用方据此记 doc.error 并拒绝上传）。 */
+export function artifactSyncBlocker(content) {
+  return String(content ?? '').trim() === ''
+    ? '这条交付物没有正文：先在卡片「交付物 → 正文」补上（或让 ref 指向一个存在的文件），再同步'
+    : ''
+}
+
+/** 从标题里捞文件路径。
+ *
+ *  真机：agent 登记交付物时习惯把路径写进标题（`测试报告：/tmp/studio-wt-test/...-test-report.md`），
+ *  ref 留空 —— 于是 `artifactBody` 读不到正文，云盘里那份文档只剩标题 + 一句「还没有正文」。
+ *  这里把路径认出来放进 ref，正文就能从磁盘读回来。（只认绝对路径或带目录的相对路径，
+ *  纯文件名不猜——同名文件在哪个仓库都可能存在。） */
+export function refFromTitle(title) {
+  /* 先把 URL 抹掉：标题常是「…report.md（云盘 https://e.com/f/1）」，不抹的话
+     `https://` 里的 `s:/` 会被当成 Windows 盘符。 */
+  const text = String(title ?? '').replace(/[a-z]+:\/\/[^\s）)]+/gi, ' ')
+  const match = text.match(/[A-Za-z]:[\\/][^\s"'<>|（(]+/) ?? text.match(/\/(?![\/\s])[^\s"'<>|（(]+/)
+  if (match === null) return ''
+  let raw = match[0]
+  let start = Number(match.index) || 0
+  /* 相对路径要把前面的「目录/」一起带上，否则 docs/api.md 会被截成 /api.md。 */
+  while (start > 0 && /[A-Za-z0-9._-]/.test(text[start - 1])) {
+    start -= 1
+    raw = text[start] + raw
+  }
+  const candidate = raw.replace(/[.,;:!?）)、，,；;！!？?]+$/, '')
+  if (candidate.length < 4 || candidate.length > 500) return ''
+  return candidate
+}
 /** 交付物登记后要不要立刻归档到云盘。
  *
  *  显式参数优先（true / false）；没传时看设置里的「专家登记交付物时自动归档」
