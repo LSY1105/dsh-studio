@@ -66,7 +66,7 @@ function fieldOf(h, label, control, hint) {
 }
 
 export function LdapPanel({ config, onChanged }) {
-  const { h, api, toast, TextField, CheckField, SwitchToggle , React } = client()
+  const { h, api, toast, TextField, CheckField, SwitchToggle, SelectField , React } = client()
   const ldap = config.ldap ?? {}
   const [draft, setDraft] = React.useState({
     enabled: ldap.enabled === true,
@@ -249,6 +249,19 @@ export function LdapPanel({ config, onChanged }) {
           h('div', { className: LABEL }, '部门属性'),
           h(TextField, { value: draft.deptAttr, onChange: event => patch({ deptAttr: event.target.value }) }),
         ),
+      ),
+      /* 这个值以前只在保存载荷里带着、界面上没有输入框，而且全仓库没人读（2026-12-01 配置扫描）。 */
+      h('div', { className: C1, 'data-ldap-default-role': '' },
+        h('div', { className: FIELD, style: { flex: '0 0 220px' } },
+          h('div', { className: LABEL }, '默认角色（成员权限开着时生效）'),
+          h(SelectField, {
+            'aria-label': 'LDAP 首次登录的默认角色',
+            value: draft.defaultRole ?? 'member',
+            onChange: event => patch({ defaultRole: event.target.value }),
+          }, [['viewer', '只读'], ['member', '成员'], ['admin', '管理员']].map(([id, label]) => h('option', { key: id, value: id }, label))),
+        ),
+        h('div', { className: HINT, style: { flex: 1 } },
+          'LDAP 用户第一次登录时按这个角色自动加进「设置 → 权限与审计」的成员名单；已经在名单里的不会被改。'),
       ),
       h('div', { className: ROW },
         h(Button, { variant: 'secondary', size: 'sm', disabled: testing, onClick: () => void test() }, testing ? '测试中…' : '测试连接'),

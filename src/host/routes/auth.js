@@ -75,6 +75,19 @@ export async function handleAuthRoute({ method, route, req, res, store, url }) {
       return true
     }
     await host.recordLogin(store, result.user, ip)
+    /* 「默认角色」以前只写进面板、全仓库没人读（2026-12-01 配置扫描发现）：
+       LDAP 用户登录后仍是名单外的人，只能看不能动。现在**首次登录按这个角色自动登记成成员**，
+       只在成员权限开着时才有意义（关着的话谁都是管理员，登记也没用）。 */
+    if (config.access?.enabled === true) {
+      const name = String(result.user.name ?? result.user.id ?? '').trim()
+      const known = new Set((store.snapshot().config.access?.members ?? []).map(item => String(item.name ?? '').toLowerCase()))
+      if (name !== '' && !known.has(name.toLowerCase())) {
+        await store.mutate(state => {
+          state.config.access.members = [...(state.config.access.members ?? []), { name, role: settings.defaultRole }]
+        })
+        await host.recordAudit(store, { by: name, route, level: 'read', status: 200, ok: true, summary: `LDAP 首次登录：按「默认角色」自动登记为 ${settings.defaultRole}` })
+      }
+    }
     const session = host.issueSession(result.user, ip)
     await host.recordAudit(store, { by: result.user.name, route, level: 'read', status: 200, ok: true, summary: `LDAP 登录成功：${result.user.id}` })
     const saved = (store.snapshot().config.users ?? []).find(item => item.id === result.user.id) ?? {}
