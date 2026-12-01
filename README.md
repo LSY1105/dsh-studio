@@ -98,9 +98,13 @@ flowchart LR
 | --- | --- |
 | ![drawer](https://raw.githubusercontent.com/marsken88/dsh-studio/main/docs/images/drawer.png) | ![requirements](https://raw.githubusercontent.com/marsken88/dsh-studio/main/docs/images/requirements.png) |
 
-| 用例库：跨卡聚合、套件、最近回归 | 效能：产品定义的五条指标（门禁一次通过率 · 自动化率 · 交付时长 · 用例覆盖 · 派单周活）+ 用例缺口清单 + 其它读数；「上下文」分区按**每个智能体**给 Token 统计 / 耗时统计 / 当前上下文 / 时间线 / 事件（照宿主 Token 统计面板的口径） |
+| 用例库：跨卡聚合、套件、最近回归 | 效能：产品定义的五条指标（门禁一次通过率 · 自动化率 · 交付时长 · 用例覆盖 · 派单周活）+ 用例缺口清单 + 其它读数 |
 | --- | --- |
 | ![cases](https://raw.githubusercontent.com/marsken88/dsh-studio/main/docs/images/cases.png) | ![quality](https://raw.githubusercontent.com/marsken88/dsh-studio/main/docs/images/quality.png) |
+
+| 效能 → 上下文：每个智能体一张统计卡（Token 统计 / 耗时统计 / 当前上下文 / 时间线 / 上下文浏览器 / 注入与压缩事件；抬头写清专家、会话名与卡号） | 同一页的深色主题 |
+| --- | --- |
+| ![context-stats](https://raw.githubusercontent.com/marsken88/dsh-studio/main/docs/images/context-stats.png) | ![context-stats-dark](https://raw.githubusercontent.com/marsken88/dsh-studio/main/docs/images/context-stats-dark.png) |
 
 | 版本：发布、灰度、部署记录 | 设置·测试执行：执行开关、数量上限、出站 webhook |
 | --- | --- |
@@ -118,7 +122,9 @@ flowchart LR
 
 设置页有**未保存提醒**：文本改过却没点保存时，页内会挂一条黄色提示，切到别的分区会先确认「丢弃并切换」——17 个分区里那些「改完点保存」的字段不会再静默丢。页面级草稿（看板外观 / 自动派单）的**保存条粘在面板底部**，滚到哪都能直接点，并标「未保存」；其余分区是分区保存（抽屉 / 行内按钮）或即时保存的开关（一拨就生效），不强行合并——不同对象混成一个大草稿容易误保存。
 
-截图不是手截的：`npm run shots -- --base http://127.0.0.1:<dsh 端口>`（`tools/visual/capture.mjs`）
+截图不是手截的：`npm run shots -- --base http://127.0.0.1:<dsh 端口>`（`tools/visual/capture.mjs`）；
+「效能 → 上下文」那一张用**合成会话**（`tools/visual/demo-session.mjs`）渲染，真实实例上的会话名（客户、卡号）不会被带进公开截图。
+下面说的是生成器：
 会造一套**演示数据**（标题都带「演示·」）、用**真实 client.js** 渲染面板、逐页截图并断言没有「渲染失败」，
 跑完把数据连同云盘目录一起删掉。界面一改重跑一次即可，不用再手工对齐尺寸和演示内容。
 

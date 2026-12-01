@@ -20,6 +20,8 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { launchTokenFromEnv, studioFetch } from '../lib/studio-auth.mjs'
+import { profileSession } from '../../src/host/context-profile.js'
+import { demoSessionEntries } from './demo-session.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = join(here, '..', '..')
@@ -59,12 +61,31 @@ const HARNESS_HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="utf
 <style>html,body,#root{height:100%;margin:0}body{font-family:system-ui,"Microsoft YaHei",sans-serif}</style></head>
 <body><div id="root"></div><pre id="boot-error" style="color:#b91c1c;font:13px monospace"></pre>
 <script src="/react.js"></script><script src="/react-dom.js"></script>
+<script>
+  /* 构建产物里的 BoardUI 组件走 jsx-runtime：宿主模块表会提供它，这里得补一个同名 shim，
+     否则 apply() 直接抛 "react/jsx-runtime"，整页是白板（截图全白）。 */
+  window.__fakeJsxRuntime = (function (React) {
+    var jsx = function (type, props, key) {
+      var copy = {}; var children
+      if (props) { for (var k in props) { if (k === 'children') children = props[k]; else copy[k] = props[k] } }
+      if (key !== undefined && key !== null) copy.key = key
+      return React.createElement(type, copy, children)
+    }
+    return { Fragment: React.Fragment, jsx: jsx, jsxs: jsx, jsxDEV: jsx }
+  })(window.React)
+</script>
 <script>window.__ModuleLoader__ = { load(config) { window.__studioFactory = config.factory } }</script>
 <script src="/client.js"></script>
 <script>
   try {
     const React = window.React, ReactDOM = window.ReactDOM
-    const mod = window.__studioFactory(n => { if (n === 'react') return React; throw new Error(n) })
+    const mod = window.__studioFactory(n => {
+      if (n === 'react') return React
+      if (n === 'react/jsx-runtime') return window.__fakeJsxRuntime
+      if (n === 'react-dom') return ReactDOM
+      if (n === 'react-dom/client') return { createRoot: ReactDOM.createRoot, hydrateRoot: ReactDOM.hydrateRoot }
+      throw new Error(n)
+    })
     const captured = {}
     const ctx = { slots: { inject: (n, fn) => fn(), register: (slot, c) => { captured[(slot.name ?? '')] = c; return () => {} } }, effect: fn => (typeof fn === 'function' ? fn() : () => {}) }
     if (typeof mod.apply === 'function') mod.apply(ctx)
@@ -74,9 +95,54 @@ const HARNESS_HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="utf
   } catch (error) { window.__bootFailed = String(error && error.message ? error.message : error) }
 </script></body></html>`
 
+/* 「效能 → 上下文」用的是**演示会话**（tools/visual/demo-session.mjs）：真机会话名属于内部数据，
+   不该出现在公开 README 里。这两条路由直接给演示画像，其余照旧反代到真实例。 */
+const demoProfile = profileSession(demoSessionEntries())
+const demoContexts = {
+  ok: true,
+  threshold: 60,
+  totals: { experts: 2, sessions: 3, peak: demoProfile.context.used, percent: demoProfile.context.percent, alerts: 0 },
+  rows: [
+    {
+      expert: 'architect', expertName: '架构师', expertEmoji: '🏗', sessions: 2,
+      peak: demoProfile.context.used, calls: demoProfile.calls, turns: demoProfile.turns,
+      toolCalls: demoProfile.toolCalls, retries: demoProfile.retries, lastAt: demoProfile.endedAt,
+      model: demoProfile.model, toolShare: 57, latestTaskId: 't-demo', latestTitle: demoProfile.title,
+      alert: '', window: demoProfile.contextWindow, percent: demoProfile.context.percent,
+    },
+    {
+      expert: 'dev', expertName: '开发工程师', expertEmoji: '💻', sessions: 1,
+      peak: Math.round(demoProfile.context.used * 0.62), calls: 42, turns: 2, toolCalls: 60, retries: 1,
+      lastAt: demoProfile.endedAt - 3600000, model: demoProfile.model, toolShare: 33,
+      latestTaskId: 't-demo', latestTitle: '[开发工程师] 演示·实现抵扣与回滚', alert: '',
+      window: demoProfile.contextWindow, percent: Math.round(demoProfile.context.percent * 0.62),
+    },
+  ],
+}
+const demoSessionDetail = {
+  ok: true,
+  expert: 'architect', expertName: '架构师', expertEmoji: '🏗', sessions: 2,
+  title: demoProfile.title, taskId: 't-demo', taskCode: 'DEV-002', taskTitle: '演示·实现抵扣与回滚',
+  sessionId: demoProfile.sessionId,
+  options: [
+    { sessionId: demoProfile.sessionId, taskId: 't-demo', title: demoProfile.title, at: demoProfile.endedAt },
+    { sessionId: 'studio-t-demo2-architect', taskId: 't-demo', title: '[架构师] 演示·抵扣技术方案（上一轮）', at: demoProfile.endedAt - 7200000 },
+  ],
+  profile: demoProfile,
+  breakdown: { at: demoProfile.endedAt, peak: demoProfile.context.used, window: demoProfile.contextWindow, percent: demoProfile.context.percent, parts: [], trend: [], drops: [] },
+  engine: null,
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
   if (url.pathname.startsWith('/studio-api/')) {
+    const demo = url.pathname === '/studio-api/contexts' ? demoContexts
+      : url.pathname === '/studio-api/contexts/session' ? demoSessionDetail : null
+    if (demo !== null) {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify(demo))
+      return
+    }
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
     try {
@@ -188,9 +254,20 @@ try {
   const harnessUrl = `http://127.0.0.1:${server.address().port}`
   await page.goto(harnessUrl, { waitUntil: 'domcontentloaded' })
   await page.waitForFunction(() => window.__pageMounted === true || window.__bootFailed !== undefined, { timeout: 20000 })
+  const boot = await page.evaluate(() => ({ mounted: window.__pageMounted === true, failed: window.__bootFailed ?? null }))
+  if (boot.mounted !== true) console.error('页面没挂起来（截图会是白板）：' + String(boot.failed))
   await new Promise(resolve => setTimeout(resolve, 1500))
 
-  const clickBy = async (label, { prefix = false } = {}) => {
+  /* 218 上数据多、面板挂载慢：找不到就再等一轮（700ms 一次太快，设置分区整批跳过过）。 */
+  const clickBy = async (label, { prefix = false, wait = 900, attempts = 3 } = {}) => {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const hit = await clickOnce(label, prefix)
+      if (hit) { await new Promise(resolve => setTimeout(resolve, wait)); return true }
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
+    return false
+  }
+  const clickOnce = async (label, prefix) => {
     const hit = await page.evaluate((target, usePrefix) => {
       const nodes = [...document.querySelectorAll('button, [role="tab"], [role="tab"] span')]
       const norm = item => String(item.textContent ?? '').replace(/\s+/g, ' ').trim()
@@ -199,7 +276,6 @@ try {
       node.click()
       return true
     }, label, prefix)
-    await new Promise(resolve => setTimeout(resolve, 700))
     return hit
   }
   const clickExact = label => clickBy(label)
@@ -232,11 +308,51 @@ try {
   // 6. 效能
   await clickExact('效能')
   await shot('quality')
+  /* 6b. 效能 → 上下文：每个智能体一张统计卡（Token 统计 / 耗时 / 当前上下文 / 时间线 / 浏览器 / 事件）。
+     这一块比一屏高，所以临时把视口拉高再 fullPage 截；深浅两套都给（README 里并排）。 */
+  await page.evaluate(() => document.querySelector('[data-analytics-tab="context"]')?.click())
+  await page.waitForSelector('[data-analytics-panel="context"] [data-context-cols]', { timeout: 15000 }).catch(() => {})
+  await new Promise(resolve => setTimeout(resolve, 400))
+  const ctxOpened = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('[data-analytics-panel="context"] div')].find(node => String(node.className).includes('cursor-pointer'))
+    if (row === undefined) return false
+    row.click()
+    return true
+  })
+  if (ctxOpened) {
+    await page.waitForSelector('[data-context-stats]', { timeout: 15000 }).catch(() => {})
+    await new Promise(resolve => setTimeout(resolve, 900))
+    await page.setViewport({ width: 1600, height: 1900, deviceScaleFactor: 1 })
+    await new Promise(resolve => setTimeout(resolve, 600))
+    await shot('context-stats', { full: true })
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-theme', 'dark')
+      const root = document.querySelector('[data-dsh-studio]')
+      if (root !== null) root.setAttribute('data-theme', 'dark')
+    })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    await shot('context-stats-dark', { full: true })
+    await page.evaluate(() => {
+      document.documentElement.removeAttribute('data-theme')
+      const root = document.querySelector('[data-dsh-studio]')
+      if (root !== null) root.removeAttribute('data-theme')
+    })
+    await page.setViewport({ width: 1600, height: 1000, deviceScaleFactor: 1 })
+    await new Promise(resolve => setTimeout(resolve, 400))
+  } else {
+    const dump = await page.evaluate(() => {
+      const panel = document.querySelector('[data-analytics-panel="context"]')
+      const tabs = [...document.querySelectorAll('[data-analytics-tab]')].map(n => n.getAttribute('data-analytics-tab'))
+      return { panel: panel === null ? null : (panel.innerText || '').slice(0, 300), cols: document.querySelectorAll('[data-context-cols]').length, tabs, pane: document.querySelector('[data-analytics-page]')?.getAttribute('data-analytics-pane') ?? '' }
+    })
+    console.log('（跳过：上下文分区里没有可点开的专家行）', JSON.stringify(dump).slice(0, 500))
+  }
   // 7. 版本
   await clickExact('版本')
   await shot('releases')
   // 8-11. 设置：测试执行 / 成本预算 / 专家 / 列的负责人（两道闸门）/ 技能库
   await clickExact('设置')
+  await new Promise(resolve => setTimeout(resolve, 900))
   for (const [label, file] of [['测试执行', 'settings-execution'], ['成本与预算', 'settings-cost'], ['专家', 'settings-experts'], ['列的负责人', 'settings-gates'], ['技能库', 'settings-skills']]) {
     const ok = await clickBy(label, { prefix: true })
     if (ok) await shot(file)
