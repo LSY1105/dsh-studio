@@ -1628,6 +1628,9 @@ function installKeyboardActivation() {
       const [boardProject, setBoardProject] = React.useState('')
       /* 工作台点某个风险数字时，把要筛的问题一起带过去（否则点进看板等于没点）。 */
       const [boardIssue, setBoardIssue] = React.useState('')
+      /* 直接点页签进看板 = 从头看：不带着上一次的风险筛选（否则点过「逾期」之后，
+         以后每次点看板都只剩逾期的卡，看着像卡丢了）。 */
+      const switchTab = next => { setBoardIssue(''); if (next !== tab) setTab(next) }
       /** 命令面板里「先选动作、再选卡」的动作真正落地（逻辑在 palette.js，这里只执行副作用）。 */
       async function applyPaletteAction(item) {
         const effect = await runPaletteAction(item, { api, state, confirm: confirmDialog, prompt: promptDialog, notify: toast })
@@ -1882,7 +1885,7 @@ function installKeyboardActivation() {
               ]
               // 有 TabsBar（BoardUI 的 role=tab 实现）就用它；单文件产物走下面的等价降级。
               if (Tabs !== null) {
-                return h(Tabs, { items, value: tab, onChange: next => setTab(next) })
+                return h(Tabs, { items, value: tab, onChange: switchTab })
               }
               return h('div', { role: 'tablist', className: 'flex flex-wrap items-center gap-1 border-b border-separator-border' },
                 items.map(item => h('button', {
@@ -1893,7 +1896,7 @@ function installKeyboardActivation() {
                   'data-tab': item.id,
                   className: tab === item.id ? TAB_ON : TAB_OFF,
                   'data-on': tab === item.id ? '1' : '0',
-                  onClick: () => setTab(item.id),
+                  onClick: () => switchTab(item.id),
                 }, item.label)),
               )
             })(),
@@ -1932,7 +1935,7 @@ function installKeyboardActivation() {
           : tab === 'requirements'
             ? h(RequirementsPage, { state, onOpenTask: setOpenId, onChanged: reload, createSignal: newReq, focusReq })
             : tab === 'cases'
-              ? h(CasesPage, { state, onOpenTask: setOpenId, onOpenBoard: () => setTab('board') })
+              ? h(CasesPage, { state, onOpenTask: setOpenId, onOpenBoard: () => switchTab('board') })
             : tab === 'releases'
               ? h(ReleasesPage, { state, focusRelease, onOpenTask: setOpenId })
             : tab === 'projects'
