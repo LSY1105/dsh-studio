@@ -6,12 +6,12 @@
 
 | 项 | 值 |
 | --- | --- |
-| dsh-studio | `package.json` `version: 0.22.0` |
+| dsh-studio | `package.json` `version: 0.23.0` |
 | DeepSeek Harness | `0.2.2-rc.1`（`dsh --version`） |
 | Node | `v24.22.2`（Linux 目标机）；本机 Windows `v24.19.0` |
 | 目标系统 | Ubuntu 24.04，`dsh web` 监听 `18080`，nginx `:80` 反代并注入 `dsh-auth-*` cookie |
 | 插件安装方式 | npm：`dsh plugin --profile web add @marsken/dsh-studio`；本地开发：`add link:~/dsh-studio`（profile `web`） |
-| 验证范围 | 0.21.0：效能页「上下文」升级成**每个智能体六块统计卡**（Token 统计 8 类累计发送量 / 耗时统计 6 段 / 当前上下文堆叠 / 时间线 / 上下文浏览器 / 注入与压缩事件），抬头写清「专家（名+id）· 会话名（`session/title`）· 卡号与卡标题」，同专家多会话可下拉切换；新增 `src/host/zstd-log.js` **多帧 zstd 切帧**（Node 只解第一帧、magic 扫描不可靠，按帧头+块头算边界），开发机没有 `zstd` 命令行也能读会话日志，并修 `sessionsRoot()` 不认 `DSH_HOME`；修长时长排版（`27192m60s` → `18d21h`）。`npm test` 869 条 / 868 通过 / 1 跳过（本地 + UTC）；`release:check` 7 项；**目标机 218 真机** `release:preflight` 22 项全过（panel-probe 112/112、pages 56、tiers 32、fields 21、context-stats 17）；218 真数据 7 位专家 / 308 个会话。 |
+| 验证范围 | 0.23.0：流程（设计打回回到待评审+卡回设计列、方案没定案不派研发、拆卡铺用例草稿、没登记单测拦准出）、交付物（推卡合并而非替换、只有标题且无链接=准出 blocker、看板 chip 同口径）、会话（压不动自动换代 `-g<N>`、压缩失败结构化原因、永久错误不重试）、权限（超管两个写法、开启必留管理员、本机逃生舱、`studio_access_save`、LDAP 默认角色自动登记）、设置（「同时跑几个专家」可配、价目表小数与四列、自动归档开关生效、`audit:config`）、效能（页签 4 个、每列停留不含终态、近 14 天不画 0 值、停摆同源、上下文事件按来源聚合）、数据（autoStatuses 每次加载幂等校正，不改 schema）。`npm test` 见下，`release:check` 7 项，**目标机 218 真机 `release:preflight` 22 项全过**（panel-probe 112/112、pages 56、tiers 32、fields 21、context-stats 17、drawer 15、a11y、empty 11、login 9、facts 5、cases 8、toast 7、sweep 7）。 |
 | 兼容声明 | `engines.dsh: ">=0.2.2-rc.1"`、`dsh.compatibility.dshReleases: { "0.2.2-rc.1+": "compatible" }` |
 
 > 结论：只在 **0.2.2-rc.1** 上做过端到端验证。0.2.2 正式版、以及 `<0.2.2` 均未验证。
