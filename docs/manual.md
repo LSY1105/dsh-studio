@@ -154,7 +154,7 @@ studio_task_check          { id, itemId, note }         // 清单逐项勾，附
 - **没登记也不会空着**：卡进「待评审」时，研发若没调 `studio_task_coding`，平台会从 worktree 的 `git log` / `git diff --numstat` 补一条执行记录（`agent = git 自动采集（研发没登记执行记录）`）并留一条评论；研发自报的字段一个都不覆盖，只补空着的部分。
 - **评审意见进讨论区**：`studio_task_coding action=review`（agent 走工具）与面板上的「评审通过 / 要求修改」两条路都会**自动补一条评论**（`代码评审 · 通过（评审人）` + 意见正文），所以讨论区里一定看得到架构的意见；不再只躺在 `coding.review.note` 里。意见里 @ 开发工程师 仍会照常派单。每条评论右上角有「编辑 / 删除」：编辑就地改成 textarea 保存，删除先确认；改删都留历史。
 
-### 5.4 工具清单（54 个，按用途分组）
+### 5.4 工具清单（55 个，按用途分组）
 
 | 组 | 工具 |
 | --- | --- |
@@ -177,6 +177,7 @@ studio_task_check          { id, itemId, note }         // 清单逐项勾，附
 | 项目/度量 | `studio_project_list` `studio_project_save` `studio_dashboard` `studio_workload` `studio_burndown` `studio_analytics` `studio_costs` |
 | 技能 | `studio_skill_list` `studio_skill_get` `studio_skill_save` `studio_skill_mine` `studio_skill_delete` |
 | 配置 | `studio_config_get` `studio_config_set` |
+| 成员权限 | `studio_access_save`（admin 档）：开关成员权限、决定 AI 专家是否受名单约束、按名字改角色；开启时保证名单里至少有一个管理员（没有就把调用者登记成 admin） |
 
 ### 5.5 常见错误与正确写法
 

@@ -3,12 +3,13 @@ import { randomBytes } from 'node:crypto'
 import {
   CASE_RESULTS, CODING_REVIEW_STATUS, FALLBACK_AGENT_MODEL, RELEASE_STATUS_LABEL, REQ_STATUS_LABEL, ROLE_IDS, STATUSES, STATUS_IDS,
   TASK_TYPES, cleanId, codingSummary, defineStudioTool, mergeCoding, sanitizeArtifact, sanitizeCaseHttp,
-  sanitizeCases, sanitizeCoding, sanitizeRelease, sanitizeRequirementQuestions, text,
+  sanitizeAccess, sanitizeCases, sanitizeCoding, sanitizeRelease, sanitizeRequirementQuestions, text,
 } from './domain.js'
 import {
   buildDashboard, commentTask, ensureReqFolder, requirementMatrix, requirementProgress, requirementRollup,
   mutateReqDoc, runSuite, runTaskCases, childSignoffBlockers, runTaskQuality, saveRequirement, syncArtifact, syncRequirementArtifacts, taskExitGate, updateTask,
 } from './executor.js'
+import { accessAdmins, withAdminFallback } from './access.js'
 import { parseMentions, resolveMentionTarget, runSummary } from './dispatcher.js'
 import { publishNoteMentions } from './mention-note.js'
 import { mineSkillFromCard } from './skill-mine.js'
@@ -164,6 +165,53 @@ export function registerTools(ctx, store) {
       // roles 用当前配置的白名单（默认四岗 + 运营，可自定义岗位），不是写死的默认值。
       const config = store.snapshot().config
       return { ok: true, config: host.publicConfig(config), statuses: STATUSES, roles: config.roles ?? ROLE_IDS }
+    },
+  }))
+
+  register(defineStudioTool({
+    name: 'studio_access_save',
+    description: '开启/关闭「成员权限」、决定 AI 专家是否受名单约束、按名字新增或改角色（read / member / admin）。'
+      + '开启时保证名单里至少有一个管理员：没有就把调用者登记成 admin；最后一个管理员不能被降级掉（issue #241：'
+      + '关掉这个开关本身也是写操作，所以这个工具归 admin 档）。',
+    parameters: {
+      enabled: { type: 'boolean', description: '开启 / 关闭「成员权限」' },
+      agents: { type: 'string', description: 'inherit（专家也受名单约束）/ bypass（专家豁免但仍记审计）' },
+      member: { type: 'object', description: '{name, role}：role = read / member / admin；同名覆盖' },
+      by: { type: 'string', description: '谁改的（写进摘要，方便审计对账）' },
+    },
+    async execute(args) {
+      await store.ready
+      const actor = String(args.by ?? 'agent').slice(0, 40)
+      const notes = []
+      await store.mutate(state => {
+        const access = state.config.access ?? { enabled: false, agents: 'inherit', members: [] }
+        if (typeof args.enabled === 'boolean') {
+          access.enabled = args.enabled
+          notes.push(args.enabled ? '已开启成员权限' : '已关闭成员权限')
+        }
+        if (args.agents === 'inherit' || args.agents === 'bypass') {
+          access.agents = args.agents
+          notes.push(args.agents === 'inherit' ? 'AI 也受名单约束' : 'AI 豁免名单')
+        }
+        const member = args.member !== null && typeof args.member === 'object' ? args.member : null
+        const memberName = String(member?.name ?? '').trim()
+        if (memberName !== '') {
+          const key = memberName.toLowerCase()
+          const rest = (access.members ?? []).filter(item => String(item.name).toLowerCase() !== key)
+          access.members = sanitizeAccess({ members: [...rest, { name: memberName, role: String(member.role ?? 'member') }] }).members
+          notes.push(`成员 ${memberName} → ${String(member.role ?? 'member')}`)
+        }
+        if (access.enabled === true) {
+          const guarded = withAdminFallback(access.members ?? [], actor)
+          if (guarded !== access.members) {
+            access.members = sanitizeAccess({ members: guarded }).members
+            notes.push(`名单里没有管理员，已把「${actor}」设为管理员`)
+          }
+        }
+        state.config.access = access
+      })
+      const access = store.snapshot().config.access
+      return `${notes.length === 0 ? '没有改动' : notes.join('；')}。现在：${access.enabled === true ? '已启用' : '未启用'} · 成员 ${(access.members ?? []).length} 人（管理员 ${accessAdmins(access).length}）`
     },
   }))
 
