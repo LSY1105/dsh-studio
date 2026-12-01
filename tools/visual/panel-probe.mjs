@@ -356,6 +356,20 @@ try {
   await new Promise(resolve => setTimeout(resolve, 900))
   const issueCleared = await page.evaluate(() => document.querySelector('[data-board]')?.getAttribute('data-issue-filter') ?? '')
   check('①d 看板「清除筛选」能清掉风险筛选', clearedHit && issueCleared === '', `data-issue-filter=${issueCleared || '(空)'}`)
+  /* ①e 不在卡片上的数字要落到它自己的地方（以前一律塞给看板，点进去是空的）：
+     「在办卡」= 未完成筛选；「集成异常」= 设置 → 集成健康。 */
+  await clickExact('工作台')
+  await waitText('今天要处理', 8000)
+  await page.evaluate(() => document.querySelector('[data-kpi-link="在办卡"]')?.click())
+  await new Promise(resolve => setTimeout(resolve, 1200))
+  const openFilter = await page.evaluate(() => document.querySelector('[data-board]')?.getAttribute('data-issue-filter') ?? '')
+  check('①e 工作台「在办卡」落到未完成筛选', openFilter === 'open', `data-issue-filter=${openFilter || '(空)'}`)
+  await clickExact('工作台')
+  await waitText('今天要处理', 8000)
+  await page.evaluate(() => document.querySelector('[data-kpi-link="集成异常"]')?.click())
+  await new Promise(resolve => setTimeout(resolve, 1400))
+  const healthPane = await page.evaluate(() => document.querySelector('[data-panel="governance-health"]') !== null)
+  check('①e 工作台「集成异常」落到设置·集成健康', healthPane)
   await clickExact('看板')
   // ①b 顶栏运行托盘：1.5 秒轻轮询 /agents，点开能看明细（产品定义 V1 必做第 7 条）
   const tray = await page.evaluate(() => {
