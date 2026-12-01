@@ -6,12 +6,12 @@
 
 | 项 | 值 |
 | --- | --- |
-| dsh-studio | `package.json` `version: 0.20.1` |
+| dsh-studio | `package.json` `version: 0.21.0` |
 | DeepSeek Harness | `0.2.2-rc.1`（`dsh --version`） |
 | Node | `v24.22.2`（Linux 目标机）；本机 Windows `v24.19.0` |
 | 目标系统 | Ubuntu 24.04，`dsh web` 监听 `18080`，nginx `:80` 反代并注入 `dsh-auth-*` cookie |
 | 插件安装方式 | npm：`dsh plugin --profile web add @marsken/dsh-studio`；本地开发：`add link:~/dsh-studio`（profile `web`） |
-| 验证范围 | 0.20.1：技能沉淀再扩 40 个**可迁移方法论**（架构 5 / 研发 8 / 产品 10 / 测试 11 / 平台 6），`seeds/skills` 36 → **76 个（408 kB）**、`seedVersion` 2 → 3、专家挂载 产品15/架构11/研发15/测试19/运营12；修掉 `loadSeedFiles` 读目录写死 `slice(0,60)` **静默丢技能**（改为 300 + 排序，并有「磁盘数 == 加载数」测试）。`npm test` 860 条 / 859 通过 / 1 跳过；`release:check` 7 项；**目标机 218 真机** `release:preflight` 21 项全过；218 部署 `seeds=78`、播种日志「新增 0 项，跳过 76 项」；首次安装（单测模拟空库）76 个 SKILL.md 全部落盘。0.20.0 及更早见 git 历史。 |
+| 验证范围 | 0.21.0：效能页「上下文」升级成**每个智能体六块统计卡**（Token 统计 8 类累计发送量 / 耗时统计 6 段 / 当前上下文堆叠 / 时间线 / 上下文浏览器 / 注入与压缩事件），抬头写清「专家（名+id）· 会话名（`session/title`）· 卡号与卡标题」，同专家多会话可下拉切换；新增 `src/host/zstd-log.js` **多帧 zstd 切帧**（Node 只解第一帧、magic 扫描不可靠，按帧头+块头算边界），开发机没有 `zstd` 命令行也能读会话日志，并修 `sessionsRoot()` 不认 `DSH_HOME`；修长时长排版（`27192m60s` → `18d21h`）。`npm test` 869 条 / 868 通过 / 1 跳过（本地 + UTC）；`release:check` 7 项；**目标机 218 真机** `release:preflight` 22 项全过（panel-probe 112/112、pages 56、tiers 32、fields 21、context-stats 17）；218 真数据 7 位专家 / 308 个会话。 |
 | 兼容声明 | `engines.dsh: ">=0.2.2-rc.1"`、`dsh.compatibility.dshReleases: { "0.2.2-rc.1+": "compatible" }` |
 
 > 结论：只在 **0.2.2-rc.1** 上做过端到端验证。0.2.2 正式版、以及 `<0.2.2` 均未验证。
