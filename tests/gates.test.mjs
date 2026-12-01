@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { resolveSigner } from '../src/host/access.js'
+import { designPullBack, designRedirect } from '../src/host/design.js'
 import { isSelfReview } from '../src/host/quality.js'
 import { configureExecutor, taskExitGate, updateTask } from '../src/host/executor.js'
 import { SecretStore, StudioStore } from '../src/host/store.js'
@@ -178,4 +179,42 @@ test('同列提交不是一次推进：不清阻塞、不重跑设计/评审门�
     store.db?.close?.()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+test('准出：研发写了代码却没登记单测就拦（除非测试计划声明不适用）', () => {
+  const noTests = {
+    ...baseCard,
+    coding: { agent: '开发工程师', commits: [{ sha: 'abc', message: 'x' }], unitTests: { total: 0, passed: 0 }, review: { status: 'approved', by: '架构师', at: 1, note: 'ok' } },
+  }
+  assert.equal(blocked(gate(noTests), '没有登记单测'), true, '有提交、零单测要拦')
+  const withTests = { ...noTests, coding: { ...noTests.coding, unitTests: { total: 90, passed: 90 } } }
+  assert.equal(blocked(gate(withTests), '没有登记单测'), false, '登记了单测就放行')
+  const declared = { ...noTests, testPlan: { tiers: [{ tier: 'unit', applicable: false, reason: '纯配置改动，没有可测函数' }] } }
+  assert.equal(blocked(gate(declared), '没有登记单测'), false, '测试计划声明单元测试不适用时放行')
+  const noCommits = { ...noTests, coding: { ...noTests.coding, commits: [] } }
+  assert.equal(blocked(gate(noCommits), '没有登记单测'), false, '没有提交（没改代码）不拦')
+})
+
+test('设计退回：方案没定案就退回设计列，别让研发在错前提下开工', () => {
+  const config = { design: { enabled: true, columns: ['dev'] } }
+  const approved = { status: 'approved', drafts: [{ id: 'd1', name: 'A', link: 'x' }], chosenId: 'd1' }
+  const rejected = { status: 'changes_requested', drafts: [{ id: 'd1', name: 'A', link: 'x' }], chosenId: 'd1' }
+  assert.equal(designPullBack(config, { status: 'dev', design: approved }), '', '定案过的不退')
+  assert.equal(designPullBack(config, { status: 'dev', design: rejected }), 'design', '研发里但方案被退回 → 退设计')
+  assert.equal(designPullBack(config, { status: 'review', design: rejected }), 'design', '评审里也要退')
+  assert.equal(designPullBack(config, { status: 'design', design: rejected }), '', '已经在设计列不用退')
+  assert.equal(designPullBack(config, { status: 'clarify', design: rejected }), '', '还没到设计列不用退')
+  assert.equal(designPullBack({ design: { enabled: false } }, { status: 'dev', design: rejected }), 'design', '闸门关着但方案明确要求修改：同样退回设计（这是把双方锁死的那条路）')
+  assert.equal(designPullBack({ design: { enabled: false } }, { status: 'dev', design: approved }), '', '闸门关着、方案通过：不拦')
+  assert.equal(designPullBack(config, { status: 'dev', design: null }), '', '从没做过设计的存量卡不追溯')
+  assert.equal(designPullBack(config, { status: 'done', design: rejected }), 'design', '已完成的卡被改回要改：同样退回重做')
+})
+
+test('设计要求修改时把卡往开发推：改成退回设计列', () => {
+  const config = { design: { enabled: false, columns: ['dev'] } }
+  const rejected = { status: 'changes_requested', drafts: [{ id: 'd1', name: 'A', link: 'x' }], chosenId: 'd1' }
+  const approvedDesign = { status: 'approved', drafts: [{ id: 'd1', name: 'A', link: 'x' }], chosenId: 'd1' }
+  assert.equal(designRedirect(config, { status: 'design', design: rejected }, 'dev')?.status, 'design', '往开发推 → 改成退回设计')
+  assert.equal(designRedirect(config, { status: 'design', design: rejected }, 'test'), null, '别的列不拦')
+  assert.equal(designRedirect(config, { status: 'design', design: approvedDesign }, 'dev'), null, '方案通过就放行')
+  assert.equal(designRedirect(config, { status: 'design', design: null }, 'dev'), null, '没设计记录不拦')
 })

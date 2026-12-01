@@ -281,6 +281,7 @@ export function registerTools(ctx, store) {
       const { created, warnings, requirement } = await splitRequirement(store, args, host.createTask)
       const lines = [
         `需求 ${requirement.code || requirement.id} 拆出 ${created.length} 张卡：${created.map(task => `${task.id}（${task.pointId}）`).join('、')}`,
+        '每张卡已按验收条件铺好用例草稿（只有标题；补 method+path 或 command 才计入覆盖）',
       ]
       if (warnings.length > 0) lines.push('提示：' + warnings.join('；'))
       return lines.join('\n')

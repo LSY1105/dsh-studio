@@ -5,6 +5,7 @@
 //
 // 门禁照旧（评审通过 + 澄清答完才让拆），因为那两道门才是这个流程的价值所在。
 import { checklistFromAcceptance } from './acceptance.js'
+import { addDraftCases } from './executor.js'
 import { backendCoverageWarning, discoveryGaps, frontendOnlyWarning, vaguePointsWarning } from './discovery.js'
 import { resolveRequirement, requirementRefHint } from './reviews.js'
 
@@ -72,6 +73,9 @@ export async function splitRequirement(store, input, createTask) {
       order: index,
       ...(created.length > 0 ? { dependsOn: [String(created[created.length - 1].id)] } : {}),
     })
+    /* 产品确认（拆卡）就把用例草稿按验收条件铺到卡上：以前要等测试开工才「生成用例」，
+       产品觉得方案已经定了、卡上却一条用例都没有（2026-12-01 真机）。 */
+    try { await addDraftCases(store, task.id, '产品') } catch {}
     created.push(task)
   }
   return { requirement, created, warnings: splitWarnings(requirement) }

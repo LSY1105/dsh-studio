@@ -16,7 +16,7 @@ import { nextCodeForTask } from './task-code.js'
 import { requirementGate, requirementMatrix, requirementProgress } from './requirement-gate.js'
 export { requirementGate, requirementMatrix, requirementProgress }
 import { casesOfTasks, impactSummary } from './impact.js'
-import { designGate, designGateOffNote } from './design.js'
+import { designGate, designGateOffNote, designRedirect } from './design.js'
 import { requirementFolderNameOf } from './drive-folders.js'
 import { larkUploadArgs } from './lark-upload.js'
 import { commandArgs } from './cmd-args.js'
@@ -885,6 +885,13 @@ export function taskExitGate(state, task) {
     if (reviewStatus === '' || reviewStatus === 'pending') blockers.push('代码评审还没给出结论：让评审人用 studio_task_coding action=review 写 approved / changes_requested')
     else if (reviewStatus === 'changes_requested') blockers.push(`代码评审要改：${String(coding.review?.note ?? '').slice(0, 80) || '评审人要求修改'}`)
   }
+  /* 研发写完了却没登记单测：代码卡最容易被「跑起来了」糊过去。
+     要么补单测，要么在测试计划里写明单元测试为什么不适用（纯配置/文案类可以这么写）。 */
+  if (coding !== null && (coding.commits ?? []).length > 0) {
+    const unitTotal = Number(coding.unitTests?.total) || 0
+    const declared = (task.testPlan?.tiers ?? []).some(item => String(item?.tier ?? '') === 'unit' && item?.applicable === false)
+    if (unitTotal === 0 && !declared) blockers.push('研发没有登记单测（studio_task_coding 的 unitTests）：补上，或在测试计划里写明单元测试不适用及原因')
+  }
   /* 项目检查（本地质量命令，如 `npm run check`）：配了就必须跑过。
      只对「有代码改动」的卡要求（coding !== null）—— 产品卡、设计卡不该被代码命令拦住。
      跑过但不通过一律拦：这是唯一一处「机器跑出来的证据」参与准出。 */
@@ -1391,6 +1398,12 @@ export async function updateTask(store, id, patch) {
     // 设计闸门：开了开关的项目，进开发列之前设计必须评审通过。
     const current = store.snapshot().tasks.find(entry => entry.id === id)
     if (current !== undefined) {
+      /* 方案「要求修改」时往开发推：改成退回设计列（否则研发开工的前提是错的）。 */
+      const redirect = designRedirect(store.snapshot().config, current, normalized.status)
+      if (redirect !== null) {
+        current.history = [...(current.history ?? []), { at: Date.now(), by: text(patch.by, 60) ?? 'agent', status: redirect.status, note: redirect.note }]
+        normalized.status = redirect.status
+      }
       const gate = designGate(store.snapshot().config, current, normalized.status)
       if (gate.needed === true && gate.ready !== true) {
         emitEvent('gate/blocked', { taskId: id, gate: 'design', blockers: gate.blockers.slice(0, 3) })
