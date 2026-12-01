@@ -61,3 +61,17 @@ test('需求准出：用例都带断言时不提这条（别在达标的时候�
   const progress = requirementProgress({ tasks, requirements: [requirement], releases: [], config: { experts: [], design: {} } }, requirement)
   assert.ok(!(progress.gate?.blockers ?? []).join(' ').includes('可执行用例只有'), '达标了不该有这条')
 })
+test('工作台的停摆用活会话表判：长跑但活着的不算，刚挂掉的立刻算', () => {
+  /* 只按「派单超过 10 分钟」兜底会把这两种情况判反：活着的长任务被标停摆、刚死的要等 10 分钟。
+     这里注入一个假派单器：live-1 活着、dead-1 已经没了。 */
+  configureExecutor({ activeDispatcher: { running: new Map([['slot-1', { sessionId: 'live-1' }]]), hasLiveSession: id => id === 'live-1' } })
+  try {
+    const longAlive = card({ id: 't-live', code: 'DEV-010', dispatch: { status: 'dev', state: 'running', sessionId: 'live-1', at: Date.now() - 30 * 60 * 1000 } })
+    const justDead = card({ id: 't-dead', code: 'DEV-011', dispatch: { status: 'dev', state: 'running', sessionId: 'dead-1', at: Date.now() } })
+    const dash = buildDashboard({ tasks: [longAlive, justDead], requirements: [], releases: [], config: { experts: [] } })
+    assert.equal(dash.risks.stalled, 1, '活着的长任务不算停摆，刚死的立刻算')
+    assert.deepEqual(dash.list.stalled.map(item => item.id), ['t-dead'])
+  } finally {
+    configureExecutor({ activeDispatcher: null })
+  }
+})
