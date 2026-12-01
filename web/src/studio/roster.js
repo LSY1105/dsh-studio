@@ -142,9 +142,12 @@ export function commentCountOf(task) {
   return Array.isArray(task?.comments) ? task.comments.length : 0
 }
 
-/** 正文可能没随轮询下发（只给 contentLength），两种形状都要能判断「有没有正文」。 */
+/** 「缺正文」= 正文读不到**且**没有链接 —— 和准出门禁同一个口径。
+ *  以前只看正文：只登记了链接（MR / 飞书文档 / 文件路径）的交付物也被算成「缺正文」，
+ *  看板上挂一排红 chip 但其实内容在链接里（2026-12-01 真机误报）。 */
 export function artifactsWithoutBody(task) {
   return (task.artifacts ?? []).filter(item => {
+    if (String(item.ref ?? '').trim() !== '') return false
     const content = String(item.content ?? '')
     if (content !== '') return content.trim() === ''
     return (typeof item.contentLength === 'number' ? item.contentLength : 0) === 0

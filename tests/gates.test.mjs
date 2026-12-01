@@ -180,6 +180,16 @@ test('同列提交不是一次推进：不清阻塞、不重跑设计/评审门�
     rmSync(dir, { recursive: true, force: true })
   }
 })
+test('准出：只有标题、又没有链接的交付物要拦（有链接的只提示）', () => {
+  const hollow = { ...baseCard, artifacts: [{ kind: 'doc', title: '接口说明', ref: '', content: '', status: 'ready' }] }
+  assert.equal(blocked(gate(hollow), '只有标题、也没有链接'), true, '读不到内容的交付物不能算交付')
+  const linked = { ...baseCard, artifacts: [{ kind: 'doc', title: '飞书文档', ref: 'https://example.com/doc', content: '', status: 'ready' }] }
+  assert.equal(blocked(gate(linked), '只有标题、也没有链接'), false, '有链接的不拦（内容在别人家）')
+  assert.equal(gate(linked).warnings.some(item => item.includes('没有正文')), true, '但要在提示里说一句')
+  const withBody = { ...baseCard, artifacts: [{ kind: 'doc', title: '报告', ref: '', content: '# 正文', status: 'ready' }] }
+  assert.equal(blocked(gate(withBody), '只有标题、也没有链接'), false, '有正文的正常放行')
+})
+
 test('准出：研发写了代码却没登记单测就拦（除非测试计划声明不适用）', () => {
   const noTests = {
     ...baseCard,

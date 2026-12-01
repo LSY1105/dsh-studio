@@ -16,6 +16,7 @@ import { nextCodeForTask } from './task-code.js'
 import { requirementGate, requirementMatrix, requirementProgress } from './requirement-gate.js'
 export { requirementGate, requirementMatrix, requirementProgress }
 import { casesOfTasks, impactSummary } from './impact.js'
+import { mergeArtifacts } from './artifacts.js'
 import { designGate, designGateOffNote, designRedirect } from './design.js'
 import { requirementFolderNameOf } from './drive-folders.js'
 import { larkUploadArgs } from './lark-upload.js'
@@ -908,8 +909,12 @@ export function taskExitGate(state, task) {
   }
   if (artifacts.length === 0) warnings.push('没有登记任何交付物')
   else {
-    const empty = artifacts.filter(item => String(item.content ?? '').trim() === '').length
-    if (empty > 0) warnings.push(`${empty} 件交付物没有正文`)
+    /* 只有标题、又没有链接（ref）= 谁也读不到内容：这种「交付物」不能算交付过。
+       有 ref 的（外链 / 文件路径）读到的是别人家的文档，不算缺正文 —— 只在提示里说一句。 */
+    const hollow = artifacts.filter(item => String(item.content ?? '').trim() === '' && String(item.ref ?? '').trim() === '')
+    if (hollow.length > 0) blockers.push(`${hollow.length} 件交付物只有标题、也没有链接：到卡片「交付物」补正文，或用 studio_task_artifact 带 content 重登记`)
+    const noBody = artifacts.filter(item => String(item.content ?? '').trim() === '').length
+    if (noBody > hollow.length) warnings.push(`${noBody - hollow.length} 件交付物没有正文（有链接，内容在链接里）`)
   }
   // 服务依赖：上游服务还有没做完的卡时，这张卡先别收口（接口契约/联调顺序）。
   const deps = host.serviceDependencies(state, task)
@@ -1437,6 +1442,8 @@ export async function updateTask(store, id, patch) {
     const previous = task.status
     const previousRequirement = task.requirementId ?? ''
     const previousType = task.type
+    /* 交付物按「合并」而不是「替换」落地：推卡时传一串标题，不再把带正文的交付物冲成空壳。 */
+    if (Array.isArray(normalized.artifacts)) normalized.artifacts = mergeArtifacts(task.artifacts, normalized.artifacts)
     Object.assign(task, normalized)
     // 编辑版本：任何一次成功的 update 都 +1，供调用方下次带 ifVersion 做乐观锁。
     task.version = (Number(task.version) || 0) + 1
