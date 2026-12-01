@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import zlib from 'node:zlib'
+import { demoSessionEntries } from './demo-session.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..')
@@ -40,53 +41,8 @@ if (typeof zlib.zstdCompressSync !== 'function') {
   process.exit(2)
 }
 
-/* 合成一份会话：3 轮 × 6 步，第 2 轮第 3 步压缩一次，每轮注入技能目录与状态快照。 */
-function syntheticEntries(id = 'studio-t-probe-architect', title = '[架构师] p3 项目级 provider 覆盖与设置面板') {
-  const entries = [
-    { type: 'session', version: 4, id, createdAt: 1795655805000 },
-    { type: 'session/title', time: 1795655805004, data: { title, messageSeqs: [], source: { kind: 'user' } } },
-    { type: 'permission/preset', time: 1795655805000, data: { preset: 'workspace-write' } },
-    { type: 'request/context', time: 1795655805001, data: { provider: 'probe', model: 'probe-model', contextWindow: 200000 } },
-    { type: 'request/header', time: 1795655805002, data: { header: { config: { provider: 'probe', model: 'probe-model' }, tools: Array.from({ length: 24 }, (_, index) => ({ name: 'tool_' + index, description: 'd'.repeat(400) })) } } },
-    { type: 'system/message', time: 1795655805003, data: { message: { role: 'system', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 's'.repeat(3000) }] } } },
-  ]
-  let time = 1795655805000
-  for (let turn = 1; turn <= 3; turn += 1) {
-    entries.push({ type: 'turn/start', time, data: { turn } })
-    for (let step = 1; step <= 6; step += 1) {
-      time += 100
-      const start = time
-      entries.push({ type: 'step/start', time: start, data: { turn, step } })
-      if (step === 1) entries.push({ type: 'user/message', time: start + 1, data: { content: [{ type: 'text', text: 'u'.repeat(1200) }], source: { kind: 'user' } } })
-      if (step === 2) entries.push({ type: 'user/message', time: start + 2, data: { content: [{ type: 'text', text: 'k'.repeat(2400) }], source: { kind: 'skill-catalog' } } })
-      if (step === 3) entries.push({ type: 'user/message', time: start + 3, data: { content: [{ type: 'text', text: 'r'.repeat(240) }], source: { kind: 'runtime-context' } } })
-      const cacheRead = turn === 2 && step === 3 ? 20000 : 60000 + turn * 8000 + step * 4000
-      entries.push({
-        type: 'assistant/message', time: start + 40,
-        data: {
-          turn, step,
-          message: { role: 'assistant', content: [{ type: 'reasoning', text: 'z'.repeat(600) }, { type: 'text', text: 'a'.repeat(200) }] },
-          usage: { inputTokens: 4000, cacheReadTokens: cacheRead, cacheWriteTokens: 0, outputTokens: 300, totalTokens: 4000 + cacheRead + 300 },
-          stream: [
-            { type: 'chunk', time: start + 10, chunk: { type: 'block-start', index: 0, blockType: 'reasoning' } },
-            { type: 'chunk', time: start + 30, chunk: { type: 'block-end', index: 0 } },
-            { type: 'chunk', time: start + 32, chunk: { type: 'block-start', index: 1, blockType: 'tool-call' } },
-            { type: 'chunk', time: start + 36, chunk: { type: 'block-end', index: 1 } },
-            { type: 'chunk', time: start + 38, chunk: { type: 'block-start', index: 2, blockType: 'text' } },
-            { type: 'chunk', time: start + 40, chunk: { type: 'block-end', index: 2 } },
-          ],
-        },
-      })
-      entries.push({ type: 'tool/call', time: start + 41, data: { turn, step, name: 'studio_task_get', arguments: '{"id":"t-probe"}'.repeat(10) } })
-      entries.push({ type: 'tool/result', time: start + 45, data: { turn, step, message: { role: 'tool', content: [{ type: 'text', text: 'o'.repeat(2400) }] } } })
-      entries.push({ type: 'job/settled', time: start + 46, data: { jobId: 'j' + turn + step, startedAt: start + 41, finishedAt: start + 46 } })
-      time += 50
-      entries.push({ type: 'step/end', time, data: { turn, step } })
-    }
-    entries.push({ type: 'turn/end', time, data: { turn, reason: { kind: 'completed' } } })
-  }
-  return entries
-}
+/* 合成会话：和 README 截图共用 tools/visual/demo-session.mjs（假数据，演示· 前缀）。 */
+const syntheticEntries = demoSessionEntries
 
 /** 按「一批一帧」写成多帧 zstd —— 和宿主 append 出来的文件同构，顺带验切帧。 */
 function writeSessionLog(file, entries) {
@@ -220,7 +176,7 @@ try {
   check('画像：时间线有压缩点、事件里有技能目录与状态快照',
     compactPoints === 1 && (profile?.events ?? []).some(event => String(event.label).includes('skill-catalog')) && (profile?.events ?? []).some(event => String(event.label).includes('runtime-context')),
     'compact=' + compactPoints + ' events=' + (profile?.events ?? []).length)
-  check('画像里带会话名（session/title）', String(profile?.title ?? '').includes('p3 项目级 provider 覆盖'), String(profile?.title ?? ''))
+  check('画像里带会话名（session/title）', String(profile?.title ?? '').includes('演示·抵扣技术方案'), String(profile?.title ?? ''))
   check('同一专家有两个会话时给出可切换列表', Array.isArray(payload?.options) && payload.options.length === 2, JSON.stringify((payload?.options ?? []).map(item => item.title)))
   check('画像：六段耗时相加等于活跃时长',
     ['wait', 'think', 'reply', 'params', 'tool', 'other'].reduce((sum, key) => sum + Number(profile?.timing?.[key] ?? 0), 0) === Number(profile?.timing?.total ?? -1),
@@ -278,7 +234,7 @@ try {
     }
   })
   check('抬头写清「专家（id）+ 会话名 + 卡号」',
-    shape.expert.includes('架构师') && shape.expert.includes('architect') && shape.session.includes('p3 项目级 provider 覆盖'),
+    shape.expert.includes('架构师') && shape.expert.includes('architect') && shape.session.includes('演示·抵扣技术方案'),
     JSON.stringify({ expert: shape.expert, session: shape.session.slice(0, 40), task: shape.task }))
   check('同一专家多会话时可以切换', shape.picker === true, String(shape.picker))
   check('六个统计卡都在（Token / 耗时 / 当前上下文 / 时间线 / 浏览器 / 事件）',
