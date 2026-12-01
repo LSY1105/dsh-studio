@@ -8,6 +8,7 @@ import { statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { compactErrorInfo, compactionSummary, compactionTriggerFor, contextLine, contextRatio } from './context-guard.js'
+import { markRotation } from './session-rotation.js'
 
 /**
  * 让一个 agent 的会话按需压缩。
@@ -49,6 +50,11 @@ export async function compactTight(deps, agent, info, { force = false } = {}) {
     /* 失败原因要能回给调用方：以前 catch 把真实原因吞进 note，接口只回 compacted:false（issue #243 第 ③ 条）。 */
     const failure = { ok: false, ...compactErrorInfo(error), trigger }
     deps.note?.(`上下文压缩失败（${trigger}）：${failure.error}`)
+    /* 超窗 = 这个会话压不动了（摘要请求本身比窗口长）：给这张卡换代，下一轮用新会话接着做。
+       记忆在卡上（handoff + 交付物 + 最近评论），所以换代不丢结论（issue #243 ①）。 */
+    if (failure.code === 'compact_over_window' && info?.taskId !== undefined && deps.store !== undefined) {
+      await markRotation(deps.store, info.taskId, failure).catch(() => 0)
+    }
     return failure
   }
   const summary = compactionSummary(result)
