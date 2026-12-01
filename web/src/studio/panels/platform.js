@@ -307,7 +307,17 @@ export function CostsPanel({ config, onChanged, suggestModels }) {
   const [runs, setRuns] = React.useState(String(costs.budgetRuns ?? 500))
   const [hours, setHours] = React.useState(String(costs.budgetHours ?? 80))
   const [warnAt, setWarnAt] = React.useState(String(costs.warnAt ?? 80))
-  const [prices, setPrices] = React.useState(() => (Array.isArray(costs.prices) ? costs.prices.map(item => ({ ...item })) : []))
+  /* 单价按**字符串草稿**存：以前 onChange 里直接 Number() 回写，输「0.5」时第二个字符打不出来
+     （"0." → Number=0 → 值被改写成 "0"）。只在保存时才转数字。 */
+  const [prices, setPrices] = React.useState(() => (Array.isArray(costs.prices)
+    ? costs.prices.map(item => ({
+      model: String(item.model ?? ''),
+      input: item.input === undefined || item.input === null ? '' : String(item.input),
+      output: item.output === undefined || item.output === null ? '' : String(item.output),
+      cacheRead: item.cacheRead === undefined || item.cacheRead === null ? '' : String(item.cacheRead),
+      cacheWrite: item.cacheWrite === undefined || item.cacheWrite === null ? '' : String(item.cacheWrite),
+    }))
+    : []))
   const [suggested, setSuggested] = React.useState(0)
   // 效能页的「补价目」把「算不出钱的模型」带过来：缺哪行补哪行，已有的不重复加。
   // 补进来的行单价是 0，必须人真填了再保存——0 元的价目会让报表看起来「很便宜」，比未知更糟。
@@ -323,20 +333,29 @@ export function CostsPanel({ config, onChanged, suggestModels }) {
     setPrices(list => {
       const current = new Set(list.map(item => String(item.model ?? '').trim()))
       const todo = missing.filter(name => !current.has(name))
-      return todo.length === 0 ? list : [...list, ...todo.map(name => ({ model: name, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }))]
+      return todo.length === 0 ? list : [...list, ...todo.map(name => ({ model: name, input: '', output: '', cacheRead: '', cacheWrite: '' }))]
     })
   }, [suggestModels])
+  const setPrice = (index, key, value) => setPrices(list => list.map((row, i) => (i === index ? { ...row, [key]: value } : row)))
   const savePrices = async () => {
     setBusy(true); setNote(null); setError(null)
     try {
+      /* 只在保存时转数字：写了但不是数字（比如「1.2.3」）要报出来，别静默变成 0（0 元比未知更糟）。 */
+      const toPrice = (value, label) => {
+        const text = String(value ?? '').trim()
+        if (text === '') return 0
+        const number = Number(text)
+        if (!Number.isFinite(number) || number < 0) throw new Error(`${label} 不是有效单价：「${text}」`)
+        return number
+      }
       const cleaned = prices
         .filter(item => String(item.model ?? '').trim() !== '')
-        .map(item => ({
+        .map((item, index) => ({
           model: String(item.model).trim(),
-          input: Number(item.input) || 0,
-          output: Number(item.output) || 0,
-          cacheRead: Number(item.cacheRead) || 0,
-          cacheWrite: Number(item.cacheWrite) || 0,
+          input: toPrice(item.input, `第 ${index + 1} 行输入单价`),
+          output: toPrice(item.output, `第 ${index + 1} 行输出单价`),
+          cacheRead: toPrice(item.cacheRead, `第 ${index + 1} 行缓存读单价`),
+          cacheWrite: toPrice(item.cacheWrite, `第 ${index + 1} 行缓存写单价`),
         }))
       await api('/config', {
         costs: {
@@ -389,6 +408,14 @@ export function CostsPanel({ config, onChanged, suggestModels }) {
       h('div', { className: HINT }, '效能页「AI 执行成本」读 studio-* 日志算 token；要显示钱就在 config.costs.prices 配价目（单位：元 / 百万 token，示例见 docs/manual.md）；没配价目记「未知」，不按 0 算。'),
       h('div', { className: DIVIDER },
         h('div', { className: LABEL }, '价目表（元 / 百万 token）'),
+        /* 四列都有：以前漏了「缓存写」，而且只有 placeholder 没标签，填进去 0 时看着像空行。 */
+        prices.length === 0 ? null : h('div', { className: 'flex min-w-0 flex-wrap items-center gap-2 text-caption-2-medium text-text-tertiary', 'data-price-head': '' },
+          h('span', { style: { flex: '2 1 180px' } }, '模型 id'),
+          h('span', { style: { flex: '1 1 70px' } }, '输入'),
+          h('span', { style: { flex: '1 1 70px' } }, '输出'),
+          h('span', { style: { flex: '1 1 70px' } }, '缓存读'),
+          h('span', { style: { flex: '1 1 70px' } }, '缓存写'),
+          h('span', { style: { flex: '0 0 44px' } }, '')),
         suggested > 0
           ? h('div', { className: 'flex min-w-0 flex-col gap-1 rounded-lg border border-separator-border bg-background-secondary-default p-2', 'data-suggested': String(suggested) },
             h('div', { className: HINT },
@@ -398,15 +425,22 @@ export function CostsPanel({ config, onChanged, suggestModels }) {
           ? h(EmptyState, { title: '还是空的：只统计 token，不算钱。点「加一行」把常见模型的价格填进来。' })
           : h('div', { className: 'flex min-w-0 flex-col gap-2' },
             prices.map((item, index) => h('div', { key: index, className: 'flex min-w-0 flex-wrap items-center gap-2', 'data-price-row': '' },
-              h(TextField, { style: { flex: '2 1 180px' }, placeholder: '模型 id，如 deepseek-v4.1-flash', 'aria-label': `第 ${index + 1} 行模型 id`, value: item.model ?? '', onChange: event => setPrices(list => list.map((row, i) => (i === index ? { ...row, model: event.target.value } : row))) }),
-              h(TextField, { style: { flex: '1 1 70px' }, placeholder: '输入', 'aria-label': `第 ${index + 1} 行输入单价`, value: String(item.input ?? ''), onChange: event => setPrices(list => list.map((row, i) => (i === index ? { ...row, input: Number(event.target.value) || 0 } : row))) }),
-              h(TextField, { style: { flex: '1 1 70px' }, placeholder: '输出', 'aria-label': `第 ${index + 1} 行输出单价`, value: String(item.output ?? ''), onChange: event => setPrices(list => list.map((row, i) => (i === index ? { ...row, output: Number(event.target.value) || 0 } : row))) }),
-              h(TextField, { style: { flex: '1 1 70px' }, placeholder: '缓存读', 'aria-label': `第 ${index + 1} 行缓存读单价`, value: String(item.cacheRead ?? ''), onChange: event => setPrices(list => list.map((row, i) => (i === index ? { ...row, cacheRead: Number(event.target.value) || 0 } : row))) }),
+              h(TextField, { style: { flex: '2 1 180px' }, placeholder: '模型 id（如 deepseek-chat）', 'aria-label': `第 ${index + 1} 行模型 id`, value: item.model ?? '', onChange: event => setPrice(index, 'model', event.target.value) }),
+              /* 四列一起生成：输入 / 输出 / 缓存读 / 缓存写。值保持字符串，小数点能正常输入。 */
+              ...[['input', '输入'], ['output', '输出'], ['cacheRead', '缓存读'], ['cacheWrite', '缓存写']].map(([key, label]) => h(TextField, {
+                key,
+                style: { flex: '1 1 70px' },
+                placeholder: '0.00',
+                inputMode: 'decimal',
+                'aria-label': `第 ${index + 1} 行${label}单价（元 / 百万 token）`,
+                value: item[key] ?? '',
+                onChange: event => setPrice(index, key, event.target.value),
+              })),
               h(Button, { variant: 'ghost', size: 'sm', 'aria-label': `删除第 ${index + 1} 行价目`, onClick: () => setPrices(list => list.filter((_, i) => i !== index)) }, '删除'),
             )),
           ),
         h('div', { className: ROW_END },
-          h(Button, { variant: 'secondary', size: 'sm', disabled: busy, onClick: () => setPrices(list => [...list, { model: '', input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }]) }, '加一行'),
+          h(Button, { variant: 'secondary', size: 'sm', disabled: busy, onClick: () => setPrices(list => [...list, { model: '', input: '', output: '', cacheRead: '', cacheWrite: '' }]) }, '加一行'),
           h(Button, { variant: 'primary', size: 'sm', disabled: busy, onClick: () => void savePrices() }, busy ? '保存中…' : '保存价目表'),
         ),
       ),
