@@ -105,7 +105,7 @@ export function aggregateContext(sessions, threshold = TOOL_HEAVY_THRESHOLD) {
     const key = String(session.expert ?? '').trim() || '(未知)'
     const stats = contextOfUsage(session.usage)
     const counts = session.counts ?? {}
-    const row = byExpert.get(key) ?? { expert: key, sessions: 0, peak: 0, calls: 0, turns: 0, toolCalls: 0, retries: 0, lastAt: 0, model: '', toolShare: 0, latestTaskId: '', alert: '', window: 0, percent: 0 }
+    const row = byExpert.get(key) ?? { expert: key, sessions: 0, peak: 0, calls: 0, turns: 0, toolCalls: 0, retries: 0, lastAt: 0, model: '', toolShare: 0, latestTaskId: '', latestTitle: '', alert: '', window: 0, percent: 0 }
     row.sessions += 1
     row.peak = Math.max(row.peak, stats.peak)
     row.calls += stats.calls
@@ -119,6 +119,7 @@ export function aggregateContext(sessions, threshold = TOOL_HEAVY_THRESHOLD) {
       const tool = (breakdown.parts ?? []).find(part => part.key === 'tool')
       row.toolShare = tool === undefined ? 0 : tool.percent
       row.latestTaskId = String(session.taskId ?? '')
+      row.latestTitle = String(session.title ?? '')
       row.alert = toolHeavyWarning(breakdown, threshold) ?? ''
     }
     const window = Number(counts.contextWindow ?? 0)

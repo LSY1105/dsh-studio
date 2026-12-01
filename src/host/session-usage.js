@@ -2,16 +2,46 @@
 // 用 zstd 解压（宿主上本来就有），按 mtime 缓存，避免每刷新一次效能页都重解一遍。
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { readdir, stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { isSubscriptionModel, parseUsageLines, priceOf as priceOfModel, summarizeUsage } from './usage.js'
+import { decodeZstdLog } from './zstd-log.js'
+import { profileSession } from './context-profile.js'
 
 const run = promisify(execFile)
 const CACHE = new Map()
+const PROFILE_CACHE = new Map()
+const PROFILE_CACHE_LIMIT = 4
 
+/**
+ * 解一份会话日志。
+ * 优先用 Node 自带的 zstd（v22.15+）：日志是多帧追加写，Node 的同步接口只解第一帧，
+ * 所以先按帧切开再逐帧解（切帧逻辑在 zstd-log.js，纯 JS）。
+ * Node 太老没有 zstd 时退回命令行 `zstd -dc`（目标机一直装着）。
+ */
+async function readLogText(file) {
+  try {
+    const zlib = await import('node:zlib')
+    if (typeof zlib.zstdDecompressSync === 'function') {
+      return decodeZstdLog(await readFile(file), zlib.zstdDecompressSync)
+    }
+  } catch {
+    // 落到命令行：node 没有 zstd，或者这个文件不是 zstd
+  }
+  const { stdout } = await run('zstd', ['-dc', file], { maxBuffer: 256 * 1024 * 1024 })
+  return stdout
+}
+
+/**
+ * 会话日志在哪：\`DSH_HOME\` 指到哪就跟着去哪（和 index.js 的 dshHomePath 一致），
+ * 没设才是 \`~/.dsh/sessions\`。以前这里只认 homedir：把 DSH_HOME 指到临时目录做隔离的探针/测试，
+ * 库是隔离的、会话却还在读用户的真目录 —— 两边口径不一致。
+ */
 export function sessionsRoot() {
-  return join(homedir(), '.dsh', 'sessions')
+  const override = String(process.env.DSH_HOME ?? '').trim()
+  const home = override === '' ? join(homedir(), '.dsh') : override
+  return join(home, 'sessions')
 }
 
 /**
@@ -35,10 +65,10 @@ async function readFileUsage(file) {
   // 缓存命中也要带上 at：漏了它，界面上的「最近一次会话」会显示成 —
   if (cached !== undefined && cached.mtimeMs === mtimeMs) return { ...cached, at: cached.mtimeMs }
   let usage = []
-  let counts = { turns: 0, toolCalls: 0, retries: 0, contextWindow: 0, model: '' }
+  let counts = { turns: 0, toolCalls: 0, retries: 0, contextWindow: 0, model: '', title: '' }
   const volume = { user: 0, assistant: 0, tool: 0, other: 0 }
   try {
-    const { stdout } = await run('zstd', ['-dc', file], { maxBuffer: 256 * 1024 * 1024 })
+    const stdout = await readLogText(file)
     const lines = stdout.split('\n')
     usage = parseUsageLines(lines)
     // 顺手数一下回合/工具/重试：上下文洞察要用，不额外解压一遍
@@ -46,6 +76,13 @@ async function readFileUsage(file) {
       if (line.includes('"type":"step/start"')) counts.turns += 1
       else if (line.includes('"type":"tool-call"')) counts.toolCalls += 1
       else if (line.includes('"type":"llm/retry"')) counts.retries += 1
+      // 会话名（宿主补的 session/title）：列表里「哪个会话」靠它认，别只给一串 studio-t-xxxx
+      else if (line.includes('"type":"session/title"')) {
+        try {
+          const parsed = JSON.parse(line)?.data ?? {}
+          if (String(parsed.title ?? '') !== '') counts.title = String(parsed.title)
+        } catch { /* 半行/坏行忽略 */ }
+      }
       // request/context 里有引擎真实的上下文窗口（实测 1,000,000）：占用率要用它算，不能猜
       else if (line.includes('"type":"request/context"')) {
         try {
@@ -85,10 +122,38 @@ export async function collectSessionUsage(root = sessionsRoot()) {
       if (parsed === null) continue
       const read = await readFileUsage(join(dir, entry, 'session.v4.jsonl.zstd'))
       if (read === null || read.usage.length === 0) continue
-      out.push({ taskId: parsed.taskId, expert: parsed.expert, adHoc: parsed.adHoc === true, at: read.at, usage: read.usage, counts: read.counts, volume: read.volume })
+      out.push({ taskId: parsed.taskId, expert: parsed.expert, adHoc: parsed.adHoc === true, at: read.at, title: read.counts.title, usage: read.usage, counts: read.counts, volume: read.volume, file: join(dir, entry, 'session.v4.jsonl.zstd') })
     }
   }
   return out
+}
+
+/**
+ * 单个会话的完整上下文画像（效能页「上下文」里点开一个专家看的就是它）。
+ * 会把整份日志解成事件再算一遍：一份 2 MB 的日志约 0.2 秒，按 mtime 缓存，
+ * 同一个会话重复点开不会再解压。只留最近几份 —— 日志解出来的对象很大。
+ */
+export async function readSessionProfile(file) {
+  const path = String(file ?? '')
+  if (path === '') return null
+  let mtimeMs = 0
+  try { mtimeMs = (await stat(path)).mtimeMs } catch { return null }
+  const cached = PROFILE_CACHE.get(path)
+  if (cached !== undefined && cached.mtimeMs === mtimeMs) return cached.profile
+  let text = ''
+  try { text = await readLogText(path) } catch { return null }
+  const entries = []
+  for (const line of text.split('\n')) {
+    if (line.startsWith('{') === false) continue
+    try { entries.push(JSON.parse(line)) } catch { /* 半行/坏行忽略 */ }
+  }
+  const profile = profileSession(entries)
+  PROFILE_CACHE.set(path, { mtimeMs, profile })
+  while (PROFILE_CACHE.size > PROFILE_CACHE_LIMIT) {
+    const oldest = PROFILE_CACHE.keys().next().value
+    PROFILE_CACHE.delete(oldest)
+  }
+  return profile
 }
 
 /** 按卡 / 按专家汇总 token 与钱；prices 来自 config.costs.prices。 */

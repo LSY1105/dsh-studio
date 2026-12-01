@@ -7,6 +7,7 @@ import { StatCard, ChartCard, BarRow } from '../../boardui/chart-card'
 import { TaskList, TaskRow } from '../../boardui/task-list'
 import { Button, Select } from '../../boardui/index'
 import { EmptyState } from '../../boardui/empty-state'
+import { ContextStats } from '../context-stats.js'
 import { Meter } from '../../components/base/meter/meter'
 import { PAGE, PANEL, PANEL_HEAD, PANEL_BODY, STICKY } from './layout.js'
 
@@ -85,6 +86,8 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
   const [contextsError, setContextsError] = React.useState(null)
   const [ctxDetail, setCtxDetail] = React.useState(null)
   const [ctxOpen, setCtxOpen] = React.useState('')
+  // 同一个专家可能有多个会话（同卡重派、换卡）：记住当前在看哪一个，换会话时重取
+  const [ctxSession, setCtxSession] = React.useState('')
   // 折线：每轮 input+cacheRead 的相对高度（0-56 的 viewBox）
   const trendPointsOf = (trend) => {
     const list = Array.isArray(trend) ? trend : []
@@ -92,11 +95,16 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
     const max = Math.max(1, ...list)
     return list.map((value, index) => `${(index / Math.max(1, list.length - 1)) * 560},${56 - (value / max) * 50}`).join(' ')
   }
-  const openContext = async (expert) => {
-    if (ctxOpen === expert) { setCtxOpen(''); return }
+  const openContext = async (expert, session = '') => {
+    if (ctxOpen === expert && ctxSession === session) { setCtxOpen(''); setCtxSession(''); return }
     setCtxOpen(expert)
+    setCtxSession(session)
     setCtxDetail(null)
-    try { setCtxDetail(await api('/contexts/session', { expert })) } catch (cause) { setCtxDetail({ ok: false, error: cause instanceof Error ? cause.message : String(cause) }) }
+    try {
+      setCtxDetail(await api('/contexts/session', session === '' ? { expert } : { expert, session }))
+    } catch (cause) {
+      setCtxDetail({ ok: false, error: cause instanceof Error ? cause.message : String(cause) })
+    }
   }
 
   React.useEffect(() => {
@@ -182,9 +190,35 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
   ]
 
   // 上下文洞察面板：数据已经算好，这里只负责画（内联样式，避免再引一套 CSS）
-  const renderContextDetail = () => {
+  /* 专家名：会话目录里只有 id（architect / expert-xxxx），界面要的是名册里的中文名。
+     名册里查不到就退回 id —— 不能因为没配专家就把这一行显示成空。 */
+  const expertLabelOf = (name, id) => {
+    const label = String(name ?? '').trim()
+    const key = String(id ?? '').trim()
+    if (label === '' || label === key) return key
+    return label + '（' + key + '）'
+  }
+  const renderContextDetail = (row) => {
     if (ctxDetail === null) return h('div', { className: `${HINT} ${CTX_DETAIL}` }, '正在算这次会话的上下文构成…')
     if (ctxDetail.ok !== true) return h('div', { className: `${HINT} ${CTX_DETAIL}` }, ctxDetail.error ?? '读不到')
+    /* 宿主侧现在会给完整画像（Token 统计 / 耗时 / 当前上下文 / 时间线 / 浏览器 / 事件）；
+       老接口只有 breakdown 时退回下面那套四类体积占比，不让页面变空。 */
+    if (ctxDetail.profile !== null && ctxDetail.profile !== undefined) {
+      /* 卡号查不到（卡被删了 / 这是无卡会话）时退回 taskId：至少要能看出这次会话是从哪张卡派出来的。 */
+      const taskCode = String(ctxDetail.taskCode ?? '')
+      const taskTitle = String(ctxDetail.taskTitle ?? '')
+      const taskId = String(ctxDetail.taskId ?? '')
+      const taskLabel = taskCode === '' && taskTitle === ''
+        ? (taskId === '' ? '' : '卡 ' + taskId)
+        : `卡 ${taskCode === '' ? '' : taskCode + ' '}${taskTitle}`.trim()
+      return h('div', { className: CTX_DETAIL }, h(ContextStats, {
+        profile: ctxDetail.profile,
+        expertLabel: expertLabelOf(ctxDetail.expertName ?? row?.expertName, ctxDetail.expert ?? row?.expert),
+        taskLabel,
+        options: Array.isArray(ctxDetail.options) ? ctxDetail.options : [],
+        onPick: sessionId => { void openContext(String(ctxDetail.expert ?? row?.expert ?? ''), String(sessionId ?? '')) },
+      }))
+    }
     const data = ctxDetail.breakdown ?? {}
     const parts = Array.isArray(data.parts) ? data.parts : []
     const head = '最近一次会话 ' + fmtTime(Math.round(data.at)) + ' · 峰值 ' + Math.round(data.peak / 1000) + 'k / 窗口 ' + Math.round((data.window ?? 0) / 1000) + 'k（' + (data.percent ?? 0) + '%）· 全程约 ' + Math.round(data.approxTokens / 1000) + 'k token'
@@ -233,11 +267,18 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
   const renderContextRow = (row) => {
     const share = Math.max(2, Math.round((row.peak / Math.max(1, contexts?.totals?.peak ?? 1)) * 100))
     const open = ctxOpen === row.expert
+    const expertName = String(row.expertName ?? '').trim()
+    const named = expertName !== '' && expertName !== row.expert
+    // 老会话可能没有 session/title：退回「卡 <taskId>」，总比只显示一串模型名强
+    const latestTitle = String(row.latestTitle ?? '').trim()
+      || (String(row.latestTaskId ?? '').trim() === '' ? '' : '卡 ' + row.latestTaskId)
     const main = h('div', { onClick: () => void openContext(row.expert), className: CTX_ROW },
       h('div', { style: { flex: 1, minWidth: 0 } },
-        h('div', { style: { fontWeight: 600, fontSize: 13 } }, row.expert),
-        h('div', { className: HINT, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-          (row.model === '' ? '模型未知' : row.model) + ' · ' + row.sessions + ' 个会话 · 最近 ' + fmtTime(Math.round(row.lastAt)))),
+        h('div', { style: { fontWeight: 600, fontSize: 13 } },
+          named ? expertName + ' ' : null,
+          h('span', { style: named ? { fontWeight: 400, opacity: 0.7 } : null, 'data-context-expert-id': row.expert }, row.expert)),
+        h('div', { className: HINT, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: latestTitle },
+          (latestTitle === '' ? '' : latestTitle + ' · ') + (row.model === '' ? '模型未知' : row.model) + ' · ' + row.sessions + ' 个会话 · 最近 ' + fmtTime(Math.round(row.lastAt)))),
       h('div', { style: { width: 130, height: 6, background: 'var(--color-separator-border)', borderRadius: 3, overflow: 'hidden', flexShrink: 0 } },
         h('span', { style: { display: 'block', height: '100%', width: Math.max(2, row.percent) + '%', background: row.percent >= 80 ? 'var(--color-status-rose-text)' : 'var(--color-accent-500)' } })),
       h('div', { style: CTX_NUM }, Math.round(row.peak / 1000) + 'k'),
@@ -245,13 +286,15 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
       h('div', { style: { ...CTX_NUM, color: row.retries > 100 ? 'var(--color-status-yellow-text)' : 'inherit' } }, '重试 ' + row.retries),
       h('div', { style: { ...CTX_NUM, color: row.alert === '' ? 'inherit' : 'var(--color-status-yellow-text)' } }, '工具 ' + row.toolShare + '%'),
       h('div', { style: { width: 12, textAlign: 'right', fontSize: 11, opacity: 0.6 } }, open ? '▲' : '▼'))
-    return h('div', { key: row.expert }, main, open ? renderContextDetail() : null)
+    return h('div', { key: row.expert }, main, open ? renderContextDetail(row) : null)
   }
   const renderContextPanel = () => {
     const totals = contexts?.totals ?? {}
     const rows = Array.isArray(contexts?.rows) ? contexts.rows : []
     const head = h('div', { className: PANEL_HEAD }, '上下文洞察（每个专家）',
-      h('span', { className: HINT, style: { marginLeft: 'auto' } }, contexts === null ? '正在读会话日志…' : '点开一行看这次会话被什么占满'))
+      h('span', { className: HINT, style: { marginLeft: 'auto' } }, contexts === null
+        ? '正在读会话日志…'
+        : '点开一行看 Token 统计 / 耗时统计 / 当前上下文 / 时间线 / 注入事件'))
     const chip = (label, text, warn) => h('div', { className: CTX_CHIP },
       h('span', { className: HINT, style: { fontSize: 11 } }, label),
       h('span', { style: { fontSize: 15, fontWeight: 600, color: warn ? 'var(--color-status-rose-text)' : 'inherit' } }, text))
@@ -263,7 +306,18 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
     const body = contexts === null ? h('div', { className: HINT }, '正在读会话日志…')
       : contextsError !== null ? h('div', { className: 'text-caption-1-regular text-text-error-primary', 'data-contexts-error': '' }, `读不到会话日志：${contextsError}（这不是「没有数据」，是接口或日志读不出来）`)
         : rows.length === 0 ? h('div', { className: HINT }, '还没有专家会话记录。')
-          : h('div', null, kpis, rows.map(renderContextRow))
+          : h('div', null, kpis, h('div', {
+            className: 'flex min-w-0 items-center gap-3 pb-1 ' + HINT,
+            'data-context-cols': '',
+            'aria-hidden': 'true',
+          },
+            h('span', { style: { flex: 1, minWidth: 0 } }, '专家 · 最近一次会话'),
+            h('span', { style: { width: 130, flexShrink: 0 }, 'data-context-col': 'bar' }, '占用比例'),
+            h('span', { style: { ...CTX_NUM, textAlign: 'right' } }, '峰值'),
+            h('span', { style: { ...CTX_NUM, width: 44, textAlign: 'right' } }, '占用'),
+            h('span', { style: { ...CTX_NUM, textAlign: 'right' } }, '重试'),
+            h('span', { style: { ...CTX_NUM, textAlign: 'right' } }, '工具占比'),
+            h('span', { style: { width: 12 } }, '')), rows.map(renderContextRow))
     return h('div', { className: `${PANEL}`, 'data-analytics-panel': 'context' }, head, h('div', { className: PANEL_BODY }, body))
   }
 

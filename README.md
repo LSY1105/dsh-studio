@@ -98,7 +98,7 @@ flowchart LR
 | --- | --- |
 | ![drawer](https://raw.githubusercontent.com/marsken88/dsh-studio/main/docs/images/drawer.png) | ![requirements](https://raw.githubusercontent.com/marsken88/dsh-studio/main/docs/images/requirements.png) |
 
-| 用例库：跨卡聚合、套件、最近回归 | 效能：产品定义的五条指标（门禁一次通过率 · 自动化率 · 交付时长 · 用例覆盖 · 派单周活）+ 用例缺口清单 + 其它读数 |
+| 用例库：跨卡聚合、套件、最近回归 | 效能：产品定义的五条指标（门禁一次通过率 · 自动化率 · 交付时长 · 用例覆盖 · 派单周活）+ 用例缺口清单 + 其它读数；「上下文」分区按**每个智能体**给 Token 统计 / 耗时统计 / 当前上下文 / 时间线 / 事件（照宿主 Token 统计面板的口径） |
 | --- | --- |
 | ![cases](https://raw.githubusercontent.com/marsken88/dsh-studio/main/docs/images/cases.png) | ![quality](https://raw.githubusercontent.com/marsken88/dsh-studio/main/docs/images/quality.png) |
 
@@ -302,6 +302,7 @@ GitHub Actions（`.github/workflows/release.yml`）会依次：校验 tag 与 `p
 | `npm run verify:toast` | toast 真的出现在门户容器里、有尺寸、4 秒后消失（7 项） |
 | `npm run verify:cases` | 用例库里草稿看得见、筛得出来：`只看无断言` 选中后只剩草稿，切回全部行数复原（8 项） |
 | `npm run verify:tiers` | **三层测试端到端**：真宿主（`apply(ctx)` + 真路由 + 临时 SQLite，不碰用户库）+ 真 client.js + 真 Chrome。验 `/state` 的 `caseTiers`、卡片正面缺层提示、抽屉三层进度块、`不适用 + 理由` / `恢复适用`（真的发请求）、「跑这层」真执行、缺口消失后的门禁与无 pageerror（31 项） |
+| `npm run verify:contexts` | 上下文统计：假宿主挂真 client.js，用**合成会话**跑真实的 `context-profile.js`，点开一个专家量六块统计（Token 环形图 / 耗时环形图 / 当前上下文堆叠 / 时间线柱子长起来 / 压缩点标记 / 注入事件）、抬头写清「专家（id）+ 会话名 + 卡号」、多会话可切换、深色主题跟着换底色、pageerror 为空（17 项）；已接进 `release:preflight` |
 | `npm run verify:a11y` | 无障碍：6 个页签的正文对比度（WCAG AA）、交互元素可访问名称、Tab 焦点可见、卡片抽屉的 dialog 语义与焦点圈；`A11Y_THEME=dark` 量暗色 |
 | `npm run verify:ax` | 无障碍树（CDP AX tree）：交互节点命名、可聚焦却被 ignored、标题跳级、对话框名称。**暂未接入发版闸门**；8 页签 + 抽屉的 AX 命名检查已并入 `verify:pages`，真机 `verify:ax` 仍需 token 复跑 |
 | `npm run review:layout` | 24 个模块的字号/溢出/内联硬编码颜色巡检 |
@@ -373,7 +374,7 @@ GitHub Actions（`.github/workflows/release.yml`）会依次：校验 tag 与 `p
 
 ## 已知限制
 
-- 上下文**构成占比**（工具 / 助手 / 输入）是按会话日志文本体积估算的，不是引擎账目：宿主把 `sessionProjections` 暴露给了插件，`tokenMeasurement` 就是引擎计量，但 `stateOf()` 要**活会话对象**，只能在派单收尾时取——还没接（调研结论见 `docs/history.md`）。**占用率已经是真实数据**（用 `request/context` 的 `contextWindow`）。
+- 效能页的**上下文**分区是「每个智能体一张统计卡」：**Token 统计**（系统提示词 / 工具定义 / 用户消息 / 注入内容 / 技能注入 / 工具调用 / 模型思考 / 模型回复八类，累计发送量）、**耗时统计**（模型等待 / 思考 / 回复 / 工具参数 / 工具执行 / 其他）、**当前上下文**（实测占用 / 模型窗口 + 按类别的堆叠条）、**上下文时间线**（每步一条柱，压缩点用虚线框标出）、**上下文浏览器**（每类多少项、多大）与**上下文事件**（技能目录更新 / 状态快照 / 压缩）。**实测**的是占用、缓存命中与工具执行时间（`request/context` 的 `contextWindow`、`assistant/message` 的 `usage`、`job/*` 的时间戳）；**估算**的是逐类体积（按字符 ÷3），卡上把「估算合计 ≈ X · 引擎实测 Y」分开写，不混成一个数（`src/host/context-profile.js`）。会话日志是多帧 zstd 追加写，Node 的同步接口只解第一帧，所以先按帧结构切分再逐帧解（`src/host/zstd-log.js`）——没有 `zstd` 命令行的机器也能读。
 - 多维表格镜像是**手动触发**的：设置 → 飞书机器人 →「多维表格镜像」，填 baseToken / tableId，先「演练」（只算条数）再「镜像到表格」。一条记录 = 一张卡，200 条一批串行写；表里要有「编号 / 标题 / 状态 / 负责人 / 优先级 / 需求 / 更新时间」这几列。**还没在真实表格上验证成功路径**——本机 lark-cli 未完成用户授权时，它会如实返回 authorization 错误，面板上也会把原因写出来，不会假成功。
 - GitLab 同步 Issue 与**关联 MR**（`/issues/:iid/related_merge_requests`）；卡上挂 MR 后「从 GitLab 核对」会拉 MR 详情、`/changes` 与 `/pipelines`（流水线状态进 `coding.gitlab`）。**不同步 MR 的评论**；MR 的合并/关闭状态要等下一次同步才反映到卡上。
 - 用例现在有两种：**带可执行断言的**（`studio_task_add_cases`：接口给 `method`/`path`/`expectStatus`，shell 给 `command`）与**只有描述的**（`studio_task_case`）。前者**写完会当场试跑第一条**，跑不通就把原因原样回给专家去改，写不出来的（只有标题、没有断言）直接拒收；后者能在卡上留档、能人工填结果，但**不计入「可执行覆盖率」**——那一栏只认真的能跑的用例（`src/host/case-strength.js`）。**卡上只要还有这种用例，任何列的专家接单时都会在提示词里看到「N 条用例没有可执行断言」**，并被要求补上或说明为什么补不了；用例库也能「只看无断言」把它们筛出来。

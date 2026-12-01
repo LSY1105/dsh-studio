@@ -1,8 +1,9 @@
+import { basename, dirname } from 'node:path'
 import {
   buildDashboard,
 } from '../executor.js'
 import { runSummary } from '../dispatcher.js'
-import { collectSessionUsage, aggregateUsage } from '../session-usage.js'
+import { collectSessionUsage, aggregateUsage, readSessionProfile } from '../session-usage.js'
 import { aggregateContext, breakdownContext } from '../context-insight.js'
 import { costOf } from '../usage.js'
 import { queryLedger, EVENT_LEDGER_SIDE_KEY } from '../event-ledger.js'
@@ -51,15 +52,30 @@ if (method === 'POST' && route === '/contexts') {
     // threshold 可传：默认 60%，调小可以在真实数据上验证告警链路
     const threshold = Number(body?.threshold)
     const aggregated = aggregateContext(sessions, Number.isFinite(threshold) && threshold > 0 ? threshold : undefined)
-    host.sendJson(res, 200, { ok: true, ...aggregated, threshold: Number.isFinite(threshold) && threshold > 0 ? threshold : 60, at: Date.now() })
+    /* 行上补「专家名」：会话目录里只有 id（architect / expert-xxxx），
+       界面要看的是名册里的中文名（架构师…），这里直接给，免得每个消费者自己去 config 里查。 */
+    const roster = store.snapshot().config.experts ?? []
+    const rows = (aggregated.rows ?? []).map(row => {
+      const expert = roster.find(item => item.id === row.expert) ?? null
+      return { ...row, expertName: String(expert?.name ?? ''), expertEmoji: String(expert?.emoji ?? '') }
+    })
+    host.sendJson(res, 200, { ok: true, ...aggregated, rows, threshold: Number.isFinite(threshold) && threshold > 0 ? threshold : 60, at: Date.now() })
     return true
   }
   if (method === 'POST' && route === '/contexts/session') {
     // 单个专家的最近一次会话：峰值窗口 + 四类内容的体积占比（系统提示来自平台配置，其余按日志体积估算）
     const body = await host.readJsonBody(req)
     const expert = String(body.expert ?? '')
+    const wantedTask = String(body.taskId ?? '').trim()
+    const wantedSession = String(body.session ?? '').trim()
     const sessions = await collectSessionUsage()
-    const mine = sessions.filter(item => item.expert === expert).sort((a, b) => Number(b.at) - Number(a.at))
+    const sessionIdOf = (item) => basename(dirname(String(item?.file ?? '')))
+    const mine = sessions
+      .filter(item => item.expert === expert)
+      .filter(item => wantedTask === '' || String(item.taskId ?? '') === wantedTask)
+      // 同一张卡可能派过多次：要精确到「哪一次会话」就传 session
+      .filter(item => wantedSession === '' || sessionIdOf(item) === wantedSession)
+      .sort((a, b) => Number(b.at) - Number(a.at))
     if (mine.length === 0) {
       host.sendJson(res, 200, { ok: false, error: '这个专家还没有会话记录' })
       return true
@@ -68,10 +84,25 @@ if (method === 'POST' && route === '/contexts') {
     // 派单收尾时抓到的引擎计量（tokenMeasurement）优先给真实数字
     const card = (store.snapshot().tasks ?? []).find(item => item.id === mine[0].taskId)
     const anchor = card?.insight?.data?.anchor?.usage ?? null
+    /* 完整画像：Token 统计 / 耗时统计 / 当前上下文 / 时间线 / 事件（效能页「上下文」里点开一行看的就是它）。
+       读不出来时给 null —— 前端会退回旧的四类体积占比，而不是显示空白。 */
+    const profile = await readSessionProfile(mine[0].file).catch(() => null)
     host.sendJson(res, 200, {
       ok: true,
       expert,
       sessions: mine.length,
+      taskId: String(mine[0].taskId ?? ''),
+      sessionId: String(profile?.sessionId ?? ''),
+      /* 「专家 + 会话名」：会话名来自宿主的 session/title，卡号/卡标题从任务里补；
+         界面上一行就能说清「这是谁、哪个会话、哪张卡」，不用再拿 studio-t-xxxx-architect 去猜。 */
+      title: String(profile?.title ?? mine[0].title ?? ''),
+      expertName: String(expertConfig.name ?? ''),
+      expertEmoji: String(expertConfig.emoji ?? ''),
+      taskCode: String(card?.code ?? ''),
+      taskTitle: String(card?.title ?? ''),
+      // 同一个专家可能有多个会话（同一张卡重派、换卡）：给个下拉，别只能看最近那次
+      options: mine.slice(0, 20).map(item => ({ sessionId: sessionIdOf(item), taskId: String(item.taskId ?? ''), title: String(item.title ?? ''), at: Number(item.at ?? 0) })),
+      profile,
       breakdown: breakdownContext(mine[0], String(expertConfig.prompt ?? '').length),
       engine: anchor === null ? null : { total: Number(anchor.totalTokens ?? 0), input: Number(anchor.inputTokens ?? 0), output: Number(anchor.outputTokens ?? 0), cacheRead: Number(anchor.cacheReadTokens ?? 0), at: Number(card?.insight?.at ?? 0) },
     })
