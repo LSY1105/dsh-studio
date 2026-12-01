@@ -9,6 +9,7 @@ import { costOf } from '../usage.js'
 import { queryLedger, EVENT_LEDGER_SIDE_KEY } from '../event-ledger.js'
 const INJECTED = ['readJsonBody', 'getDispatcher', "buildAnalytics","buildMetrics","burndownReport","sendJson","workloadReport"]
 let host = {
+  stalledCtx: () => ({}),
   getDispatcher: () => undefined,
   readJsonBody: async () => ({}),
   buildAnalytics: () => {},
@@ -141,7 +142,9 @@ if (method === 'POST' && route === '/contexts') {
     const regressions = await store.readSide('regressions').catch(() => null)
     host.sendJson(res, 200, {
       ok: true,
-      dashboard: buildDashboard(store.snapshot()),
+      /* 停摆口径必须与 /state 的 task.stalled 同源：两边各算一次就会出现
+         「KPI 说停摆 1 张、点进看板一张都没有」（2026-12-01 真机）。 */
+      dashboard: buildDashboard(store.snapshot(), host.stalledCtx()),
       regression: Array.isArray(regressions) && regressions.length > 0 ? regressions[0] : null,
     })
     return true

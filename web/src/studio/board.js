@@ -342,7 +342,14 @@ function Board({ state, onOpen, onMove, onWip, onCreate, initialProject = '', in
           ),
           h('div', { className: COLUMN_BODY, 'data-board-column-body': '' },
             tasks.length === 0
-              ? h(EmptyState, { title: query !== '' || expertFilter !== '' ? '没有匹配的卡' : '暂无任务' })
+              ? h(EmptyState, {
+                /* 从工作台 KPI 点进来时最容易误会：KPI 说「停摆 1 张」，看板却每列都空。
+                   两侧现在取同一份判定（同一个 stalledCtx），刚处理掉的卡会立刻消失——把这句写出来。 */
+                title: issueFilter !== ''
+                  ? `没有「${ISSUE_LABEL[issueFilter] ?? issueFilter}」的卡`
+                  : (query !== '' || expertFilter !== '' ? '没有匹配的卡' : '暂无任务'),
+                hint: issueFilter !== '' ? '刚处理掉的卡会立刻从这里消失；点上面的 × 清掉筛选可以看全部卡' : undefined,
+              })
               : tasks.slice(0, shown[column.id] ?? COLUMN_PAGE).map(task => h(Card, {
                   key: task.id,
                   task,

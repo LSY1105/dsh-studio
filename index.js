@@ -930,14 +930,14 @@ function requirementDeploys(state, requirement) {
 /* 活会话集合由 dispatcher 在运行时提供；拿不到就返回 null，让 isStalled 退回「多久没动静」兜底。
    为什么不等 publicState 自己去问 dispatcher：启动阶段 dispatcher 还没建，直接引用会踩 TDZ。 */
 let liveSessionsProvider = () => null
+const currentStalledCtx = () => { const live = liveSessionsProvider(); return live === null || live === undefined ? {} : { isLive: id => live.has(String(id ?? '')) } } // /state 与 /dashboard 共用
 
 function publicState(store) {
   const state = store.snapshot()
   /* 一次请求只取一次活会话集合：running 挂死的卡要能被判成停摆（否则既不会重派、
      界面上也和「正在跑」一模一样）。拿不到 dispatcher（启动阶段）就传 undefined，
      isStalled 会退回「running 超过 10 分钟没动静」兜底。 */
-  const live = liveSessionsProvider()
-  const stalledCtx = live === null || live === undefined ? {} : { isLive: id => live.has(String(id ?? '')) }
+  const stalledCtx = currentStalledCtx()
   return {
     revision: state.revision,
     updatedAt: state.updatedAt,
@@ -2607,7 +2607,7 @@ export function apply(ctx) {
     configureConnectRoutes({ mirrorCardsToBitable, applyConfig, installedPackages, publicState, readJsonBody, resolvePackageName, runPluginCli, sendJson, upsertById, getSyncTimer: () => syncTimer })
     configureAdminRoutes({ applyConfig, checkToolAccess, getSkills: () => activeSkills, getWorkspaceRegistry: () => ctx.get?.('workspaceRegistry'), operatorFromSessionId, operatorOf, publicState, readJsonBody, sendJson })
     configureSkillsRoutes({ isSkillName, readJsonBody, sendJson, skillFromMarkdown, skillFromZip, skillsRoot, getSkills: () => activeSkills })
-    configureInsightsRoutes({ readJsonBody, getDispatcher: () => activeDispatcher, sendJson, buildMetrics, buildAnalytics, workloadReport, burndownReport })
+    configureInsightsRoutes({ readJsonBody, getDispatcher: () => activeDispatcher, sendJson, buildMetrics, buildAnalytics, workloadReport, burndownReport, stalledCtx: currentStalledCtx })
     configureReleasesRoutes({ sendJson, readJsonBody, publicState, releaseGate, releaseNotes, releaseRequirements, releaseRuleViolations, releaseDeploys })
     configureRequirementRoutes({
       deleteRequirementFolder: (store, requirementId) => deleteRequirementFolder(store, requirementId, larkJson), commentTask,
