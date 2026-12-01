@@ -12,7 +12,7 @@ import { handoffBlock } from './handoff.js'
 import { planLine, testPlanSummary } from './test-plan.js'
 import { COLLABORATION_BRIEF, rolePlaybookFor } from './role-playbooks.js'
 import { compactTight, compactionAvailability, dispatcherDeps, healContexts } from './context-runtime.js'
-import { dispatchQueue } from './dispatch-order.js'
+import { planDispatch } from './dispatch-order.js'
 import { emitEvent } from './events.js'
 import { loadTeamMemory, teamMemoryBlock } from './team-memory.js'
 import { STUDIO_WORKSPACE_TITLE, dispatchDirFor, projectContext, workspaceAttachPlan } from './dispatch-cwd.js'
@@ -896,7 +896,9 @@ export class Dispatcher {
         this.note(`cleanup worktree ${task.code || task.id}: ${result.ok ? 'removed' : (result.error ?? result.skipped ?? 'failed')}`)
       }
     }
-    for (const task of dispatchQueue(this, state.tasks)) {
+    /* 多专家都有待办时按人轮流发牌、每人最多 ceil(上限/人数) 张（用户 2026-12-01 要求「平均分配」）。 */
+    const ownerOf = task => ownerFor(state.config, task, STATUSES.find(entry => entry.id === task.status) ?? {}, this.loadByExpert(), state)
+    for (const task of planDispatch(this, state.tasks, { limit, ownerOf, running: this.running })) {
       if (this.running.size >= limit) break
       if (this.busy(task.id)) continue
       // 「已完成」永远不派，哪怕 done 被勾进 autoStatuses。
@@ -917,8 +919,6 @@ export class Dispatcher {
       if (!auto.has(task.status) && dispatch?.resume !== true) continue
       const column = STATUSES.find(entry => entry.id === task.status)
       if (column === undefined) continue
-      // 这一列没人负责（或没匹配到领域专家）就停着，等人指派，不算失败。
-      if (ownerFor(state.config, task, column, this.loadByExpert(), state) === undefined) continue
       /* 本列已经有印记：先判它处于什么阶段（判据与工作台「停摆」同一份，见 dispatch-state.js）。 */
       if (dispatch !== null && typeof dispatch === 'object' && String(dispatch.status ?? '') === String(task.status ?? '')) {
         const phase = dispatchPhase(task, { isLive: sessionId => this.hasLiveSession(sessionId) })

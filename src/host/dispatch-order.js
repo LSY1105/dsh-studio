@@ -64,6 +64,79 @@ export function noteWaiting(holder, task, waiting) {
   holder.note?.(line)
 }
 
+/** 多个专家都有待办时按「人」轮流发牌：同一轮不让一个人占满所有槽位。
+ *
+ *  2026-12-01 用户要求「多专家并行时要尽量平均分配」。只靠全局并发槽位不够：
+ *  优先级+order 排出来的队列常常把同一个人的好几张卡排在最前面，于是两个槽位都被甲占住，
+ *  乙明明有待办也要等甲跑完。这里保留每人内部的优先级顺序，只在「人」之间轮转。
+ *  入参 cards 已按优先级排好，返回新数组；agentOf 为空的（本列没人负责）单独成组排最后。 */
+export function balanceByAgent(cards, agentOf) {
+  const groups = new Map()
+  const order = []
+  for (const card of Array.isArray(cards) ? cards : []) {
+    const agent = String(agentOf?.(card) ?? '')
+    if (!groups.has(agent)) {
+      groups.set(agent, [])
+      order.push(agent)
+    }
+    groups.get(agent).push(card)
+  }
+  /* 没人负责的那组放最后：它们本来就会被 skip，不该占掉前面的位置。 */
+  const rest = order.filter(agent => agent !== '')
+  const tail = order.filter(agent => agent === '')
+  const out = []
+  for (let round = 0; ; round += 1) {
+    let pushed = false
+    for (const agent of [...rest, ...tail]) {
+      const bucket = groups.get(agent)
+      if (bucket.length > round) {
+        out.push(bucket[round])
+        pushed = true
+      }
+    }
+    if (!pushed) break
+  }
+  return out
+}
+
+/** 这一轮实际要派的卡：按人轮转 + 每人最多 share 张（扣掉他已经在跑的）。
+ *
+ *  share = ceil(并发上限 / 有活的专家数)。例：上限 2、甲乙都有待办 → 每人 1 张，
+ *  不会出现「甲连占两槽、乙一直排不上」。上限 4、3 个人 → 每人 2 张，第三个仍有机会。
+ *  没人负责的卡（ownerOf 解析不出）直接从计划里去掉，不必等 dispatcher 再判一次。 */
+export function planDispatch(holder, tasks, options = {}) {
+  const { limit = 1, ownerOf, running } = options
+  const agentOf = task => {
+    const owner = typeof ownerOf === 'function' ? ownerOf(task) : undefined
+    return String(owner?.expert?.id ?? owner?.team?.id ?? '')
+  }
+  const queue = dispatchQueue(holder, tasks).filter(task => agentOf(task) !== '')
+  const live = new Map()
+  for (const info of running?.values?.() ?? []) {
+    const id = String(info?.expert ?? '')
+    if (id !== '') live.set(id, (live.get(id) ?? 0) + 1)
+  }
+  const people = new Set([...queue.map(agentOf), ...live.keys()].filter(id => id !== ''))
+  const share = agentShare(limit, people.size)
+  const budget = new Map()
+  const out = []
+  for (const task of balanceByAgent(queue, agentOf)) {
+    const agent = agentOf(task)
+    const used = (budget.get(agent) ?? 0) + (live.get(agent) ?? 0)
+    if (used >= share) continue
+    budget.set(agent, (budget.get(agent) ?? 0) + 1)
+    out.push(task)
+  }
+  return out
+}
+
+/** 每位专家这一轮最多同时在跑几张：并发槽位按「有活的专家数」均分，至少 1 张。 */
+export function agentShare(limit, agentCount) {
+  const slots = Math.max(1, Math.trunc(Number(limit) || 1))
+  const people = Math.max(1, Math.trunc(Number(agentCount) || 1))
+  return Math.max(1, Math.ceil(slots / people))
+}
+
 /**
  * 这一轮可以派的卡（已按顺序），并把「在等前置卡」的记一次日志。
  * dispatcher 的 tick 只需要 `for (const task of dispatchQueue(this, state.tasks))`，

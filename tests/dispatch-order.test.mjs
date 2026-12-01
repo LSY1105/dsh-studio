@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { PRIORITY_RANK, orderedTasks, waitingFor, waitingNote } from '../src/host/dispatch-order.js'
+import { PRIORITY_RANK, agentShare, orderedTasks, planDispatch, waitingFor, waitingNote } from '../src/host/dispatch-order.js'
 
 const task = (id, extra = {}) => ({ id, code: id.toUpperCase(), status: 'dev', priority: 'normal', createdAt: 1000, ...extra })
 
@@ -61,4 +61,51 @@ test('waitingFor：依赖没完成 / 不存在都算在等；完成后放行', (
 test('waitingNote 说清楚是谁在等谁', () => {
   assert.equal(waitingNote(task('p3'), []), '')
   assert.equal(waitingNote(task('p3', { dependsOn: ['p1'] }), ['p1']), 'P3 等前置卡完成：p1')
+})
+
+/* ── 多专家并行时的平均分配（2026-12-01 用户要求）──────────────────────── */
+
+const card = (id, extra = {}) => ({ id, code: id.toUpperCase(), status: 'dev', priority: 'normal', createdAt: 1000, ...extra })
+const ownerA = { id: 'expert-a', name: '甲' }
+const ownerB = { id: 'expert-b', name: '乙' }
+const ownerOf = map => task => ({ kind: 'expert', expert: map[task.id], label: map[task.id]?.name })
+
+test('上限 2、两人都有待办：每人 1 张，不会一个人占满两个槽位', () => {
+  const tasks = [card('a1'), card('a2'), card('a3'), card('b1'), card('b2')]
+  const plan = planDispatch({}, tasks, { limit: 2, ownerOf: ownerOf({ a1: ownerA, a2: ownerA, a3: ownerA, b1: ownerB, b2: ownerB }) })
+  assert.equal(plan.length, 2)
+  assert.deepEqual(plan.map(item => item.id).sort(), ['a1', 'b1'], '各取一张，且都是各人队列里的第一张')
+})
+
+test('上限 4、两人：每人 2 张（仍在各自额度内平均）', () => {
+  const tasks = [card('a1'), card('a2'), card('a3'), card('b1')]
+  const plan = planDispatch({}, tasks, { limit: 4, ownerOf: ownerOf({ a1: ownerA, a2: ownerA, a3: ownerA, b1: ownerB }) })
+  assert.deepEqual(plan.map(item => item.id).sort(), ['a1', 'a2', 'b1'])
+})
+
+test('已经有人在跑：先扣掉他占的额度', () => {
+  const tasks = [card('a1'), card('b1'), card('b2')]
+  const running = new Map([['a1', { taskId: 'running-a', expert: 'expert-a' }]])
+  const plan = planDispatch({}, tasks, { limit: 2, ownerOf: ownerOf({ a1: ownerA, b1: ownerB, b2: ownerB }), running })
+  assert.deepEqual(plan.map(item => item.id), ['b1'], '甲已占 1 张，这一轮他只到额度；乙拿 1 张')
+})
+
+test('只有一个人有待办时不受均分限制（用满并发）', () => {
+  const tasks = [card('a1'), card('a2'), card('a3')]
+  const plan = planDispatch({}, tasks, { limit: 2, ownerOf: ownerOf({ a1: ownerA, a2: ownerA, a3: ownerA }) })
+  assert.deepEqual(plan.map(item => item.id), ['a1', 'a2'])
+})
+
+test('没人负责的卡不从计划里占位', () => {
+  const tasks = [card('x1'), card('a1')]
+  const plan = planDispatch({}, tasks, { limit: 2, ownerOf: ownerOf({ a1: ownerA }) })
+  assert.deepEqual(plan.map(item => item.id), ['a1'])
+})
+
+test('agentShare：向上取整，至少 1', () => {
+  assert.equal(agentShare(2, 2), 1)
+  assert.equal(agentShare(4, 3), 2)
+  assert.equal(agentShare(8, 3), 3)
+  assert.equal(agentShare(1, 5), 1)
+  assert.equal(agentShare(0, 0), 1)
 })
