@@ -34,6 +34,33 @@ export function compactionTriggerFor(ratio) {
   return null
 }
 
+/** 压缩失败的原因分类（issue #243）：能把「压不动」翻译成「为什么、下一步做什么」。
+ *  宿主抛出来的多是英文内部错误（400 超窗 / active write handle），直接回给用户等于没说。 */
+export function compactErrorInfo(error) {
+  const message = String(error?.message ?? error ?? '').slice(0, 300)
+  const requested = Number((message.match(/requested\s+(\d+)\s+tokens/i) ?? [])[1])
+  const window = Number((message.match(/maximum context length is\s+(\d+)/i) ?? [])[1])
+  const detail = {
+    ...(Number.isFinite(requested) && requested > 0 ? { requestedTokens: requested } : {}),
+    ...(Number.isFinite(window) && window > 0 ? { contextWindow: window } : {}),
+  }
+  if (/active write handle|already owned/i.test(message)) {
+    return { code: 'active_handle', error: '这个会话正开着（有活跃的写句柄），现在压不了', hint: '先关掉它的标签页 / 停掉这次派单，再点一次压缩', ...detail }
+  }
+  if (/maximum context length|in the messages/i.test(message) || (detail.requestedTokens !== undefined && detail.contextWindow !== undefined && detail.requestedTokens > detail.contextWindow)) {
+    return {
+      code: 'compact_over_window',
+      error: '要压缩的那段历史比模型窗口还长：摘要请求本身超窗，压缩在数学上不可能成功',
+      hint: '这次不用再点了。可以让宿主分块摘要，或先给会话换代（记忆在卡上：handoff + 交付物 + 最近评论）',
+      ...detail,
+    }
+  }
+  if (/no API key|MISSING_CREDENTIAL|unauthorized|\b401\b|\b403\b/i.test(message)) {
+    return { code: 'no_credential', error: '这个模型的凭据没配好，压缩调用发不出去', hint: '到「设置 → 模型」里把 API key 配上再试', ...detail }
+  }
+  return { code: 'compact_failed', error: message, hint: '', ...detail }
+}
+
 /** 给人看的一句话（写进卡历史/播报）。 */
 export function contextLine(ratio, trigger) {
   if (ratio === null) return ''

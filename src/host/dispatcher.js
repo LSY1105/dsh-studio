@@ -2,7 +2,7 @@
 import { DEFAULT_ROLES, FALLBACK_AGENT_MODEL, ROLE_IDS, SANDBOX_MODES, STATUSES, codingSummary, normalizeStrategy, worktreeRoot } from './domain.js'
 import { pullBackUnapprovedDesign } from './dispatch-guard.js'
 import { effectiveConcurrency } from './parallel-guard.js'
-import { abandonedRetry, dispatchPhase, handoffRetry, restartResume } from './dispatch-state.js'
+import { abandonedRetry, dispatchPhase, handoffRetry, permanentAgentError, restartResume } from './dispatch-state.js'
 import { autoUnblockNote, shouldAutoUnblock } from './block-until.js'
 import { effectiveSandbox, sanitizeEscalation } from './escalation.js'
 import { driftNote, isModelDrift, sessionDirOf } from './model-drift.js'
@@ -506,7 +506,8 @@ export async function noteAgentFailure(store, taskId, error, by = '系统', opts
   const task = state.tasks.find(entry => entry.id === taskId)
   if (task === undefined) return undefined
   const next = Math.max(0, Number(task.agentFailures) || 0) + 1
-  const plan = agentRetryPlan(state.config, next)
+  const permanent = permanentAgentError(error?.message ?? error)
+  const plan = agentRetryPlan(state.config, next); if (permanent !== '') plan.exhausted = true
   const now = Date.now()
   const message = String(error?.message ?? error ?? '未知错误').slice(0, 200)
   await store.mutate(draft => {
@@ -519,7 +520,7 @@ export async function noteAgentFailure(store, taskId, error, by = '系统', opts
       by,
       status: found.status,
       note: plan.exhausted
-        ? `AI 第 ${next} 次失败，超过自动重试上限（${plan.max} 次），已挂阻塞等人处理：${message}`
+        ? `AI 第 ${next} 次失败${permanent === '' ? '' : `（永久性错误：${permanent}，不再自动重试）`}，已挂阻塞等人处理：${message}`
         : `AI 第 ${next} 次失败，${Math.max(1, Math.round(plan.delayMs / 1000))} 秒后自动重试：${message}`,
     }]
     if (plan.exhausted) found.blocked = { reason: `AI 连续 ${next} 次失败：${message}`, at: now, by }
