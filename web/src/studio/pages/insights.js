@@ -32,15 +32,19 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
   const [note, setNote] = React.useState(null)
   React.useEffect(() => {
     let alive = true
-    void (async () => {
+    const read = async () => {
       try {
         const json = await api('/dashboard')
-        if (alive) { setData(json?.dashboard ?? null); setRegression(json?.regression ?? null) }
+        if (alive) { setData(json?.dashboard ?? null); setRegression(json?.regression ?? null); setNote(null) }
       } catch (cause) {
         if (alive) { const detail = cause instanceof Error ? cause.message : String(cause); setNote(detail); toast(detail, 'error') }
       }
-    })()
-    return () => { alive = false }
+    }
+    void read()
+    /* 除了「有写入就重取」，还要定时重取：**停摆 / 在跑** 是拿活会话表算出来的，
+       会话死掉或卡跑起来本身不一定写库（revision 不变），只靠 revision 的话这些数字会停在原地。 */
+    const timer = window.setInterval(() => { void read() }, 15000)
+    return () => { alive = false; window.clearInterval(timer) }
   }, [state.revision])
 
   if (data === null) {

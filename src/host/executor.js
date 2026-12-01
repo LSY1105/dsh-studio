@@ -940,6 +940,15 @@ export function taskExitGate(state, task) {
  * 调用方签名不变。停摆的上下文用「活会话表」判，拿不到就退回超时兜底。
  */
 export function buildDashboard(state, stalledCtx = {}) {
+  /* 停摆必须拿**活会话表**判，不能只按「派单超过 10 分钟」兜底：
+     长跑（>10 分钟）但会话还活着的卡会被误判成停摆，刚挂掉的又要等 10 分钟才出现。
+     派单器在跑就把 hasLiveSession 注入进去；没有派单器（单测 / 只读部署）时保持原来的超时兜底。 */
+  const dispatcher = host.activeDispatcher
+  const ctx = typeof stalledCtx.isLive === 'function' || dispatcher === null || dispatcher === undefined
+    ? stalledCtx
+    : { ...stalledCtx, isLive: sessionId => {
+      try { return dispatcher.hasLiveSession(sessionId) === true } catch { return false }
+    } }
   return dashboardOf(state, {
     taskExitGate,
     bugSla: host.bugSla,
@@ -947,7 +956,7 @@ export function buildDashboard(state, stalledCtx = {}) {
     healthReport: host.healthReport,
     activeRunCount: host.activeDispatcher === null || host.activeDispatcher === undefined ? 0 : host.activeDispatcher.running.size,
     runLog: typeof RUN_LOG !== 'undefined' && Array.isArray(RUN_LOG) ? RUN_LOG : [],
-    stalledCtx,
+    stalledCtx: ctx,
   })
 }
 
