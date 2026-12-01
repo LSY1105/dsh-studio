@@ -1,6 +1,7 @@
 // ------------------------------------------------------------------ dispatcher
 import { DEFAULT_ROLES, FALLBACK_AGENT_MODEL, ROLE_IDS, SANDBOX_MODES, STATUSES, codingSummary, normalizeStrategy, worktreeRoot } from './domain.js'
 import { pullBackUnapprovedDesign } from './dispatch-guard.js'
+import { sessionIdFor } from './session-rotation.js'
 import { effectiveConcurrency } from './parallel-guard.js'
 import { abandonedRetry, dispatchPhase, handoffRetry, permanentAgentError, restartResume } from './dispatch-state.js'
 import { autoUnblockNote, shouldAutoUnblock } from './block-until.js'
@@ -1180,10 +1181,9 @@ export class Dispatcher {
       throw new Error(`「${column.label}」这一列还没人负责：在卡上选一个专家，或到「设置 → 列的负责人」里指定`)
     }
     const expert = resolved.expert
-    const sessionId = `studio-${task.id}-${expert.id}`
+    const sessionId = sessionIdFor(task, expert.id)   // 换代后是 -g<N> 后缀（issue #243）
     const slot = `${task.id}#${expert.id}`
-    /* 同一张卡只允许一轮：手动派单与 tick 会在同一秒各起一个会话（真机 2026-11-26：
-       REQ-2026-004-3 同时出现 architect 与 expert-1a0a60，两个会话改同一张卡）。
+    /* 同一张卡只允许一轮：手动派单与 tick 会在同一秒各起一个会话（真机 2026-11-26）。
        同槽位（同卡同专家）重派仍是替换，不算冲突。 */
     const otherRun = [...this.running.entries()]
       .find(([key, run]) => key !== slot && String(run?.taskId ?? '') === String(task.id ?? ''))
