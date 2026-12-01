@@ -65,7 +65,7 @@ async function readFileUsage(file) {
   // 缓存命中也要带上 at：漏了它，界面上的「最近一次会话」会显示成 —
   if (cached !== undefined && cached.mtimeMs === mtimeMs) return { ...cached, at: cached.mtimeMs }
   let usage = []
-  let counts = { turns: 0, toolCalls: 0, retries: 0, contextWindow: 0, model: '' }
+  let counts = { turns: 0, toolCalls: 0, retries: 0, contextWindow: 0, model: '', title: '' }
   const volume = { user: 0, assistant: 0, tool: 0, other: 0 }
   try {
     const stdout = await readLogText(file)
@@ -76,6 +76,13 @@ async function readFileUsage(file) {
       if (line.includes('"type":"step/start"')) counts.turns += 1
       else if (line.includes('"type":"tool-call"')) counts.toolCalls += 1
       else if (line.includes('"type":"llm/retry"')) counts.retries += 1
+      // 会话名（宿主补的 session/title）：列表里「哪个会话」靠它认，别只给一串 studio-t-xxxx
+      else if (line.includes('"type":"session/title"')) {
+        try {
+          const parsed = JSON.parse(line)?.data ?? {}
+          if (String(parsed.title ?? '') !== '') counts.title = String(parsed.title)
+        } catch { /* 半行/坏行忽略 */ }
+      }
       // request/context 里有引擎真实的上下文窗口（实测 1,000,000）：占用率要用它算，不能猜
       else if (line.includes('"type":"request/context"')) {
         try {
@@ -115,7 +122,7 @@ export async function collectSessionUsage(root = sessionsRoot()) {
       if (parsed === null) continue
       const read = await readFileUsage(join(dir, entry, 'session.v4.jsonl.zstd'))
       if (read === null || read.usage.length === 0) continue
-      out.push({ taskId: parsed.taskId, expert: parsed.expert, adHoc: parsed.adHoc === true, at: read.at, usage: read.usage, counts: read.counts, volume: read.volume, file: join(dir, entry, 'session.v4.jsonl.zstd') })
+      out.push({ taskId: parsed.taskId, expert: parsed.expert, adHoc: parsed.adHoc === true, at: read.at, title: read.counts.title, usage: read.usage, counts: read.counts, volume: read.volume, file: join(dir, entry, 'session.v4.jsonl.zstd') })
     }
   }
   return out

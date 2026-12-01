@@ -14,6 +14,7 @@
 import { client } from './context.js'
 import { ChartCard } from '../boardui/chart-card'
 import { EmptyState } from '../boardui/empty-state'
+import { Select } from '../boardui/index'
 import { fmtDuration, fmtTokens, fmtTime, donutSegments } from './format.js'
 
 /** 每类内容的固定色：同一个类别在四个面板里保持同一个颜色。 */
@@ -130,8 +131,14 @@ function Timeline({ points, window: windowSize }) {
     }))
 }
 
-/** 一个智能体的全部统计卡。profile 为空时给空态，不画空图。 */
-export function ContextStats({ profile }) {
+/**
+ * 一个智能体的全部统计卡。profile 为空时给空态，不画空图。
+ * @param expertLabel 「架构师（architect）」这类一行认得出的专家标签
+ * @param taskLabel  「卡 DEV-001 标题」或空
+ * @param options    同一专家的其它会话（>1 时给下拉，能切过去看那一次的统计）
+ * @param onPick     选另一个会话时回调（传 sessionId）
+ */
+export function ContextStats({ profile, expertLabel = '', taskLabel = '', options = [], onPick }) {
   const { h } = client()
   if (profile === null || typeof profile !== 'object') return h(EmptyState, { title: '这次会话还没有统计', hint: '日志里没有模型调用记录（可能是刚建好、还没跑过）' })
   if (Number(profile.calls ?? 0) === 0) return h(EmptyState, { title: '这次会话还没有模型调用', hint: '等这一卡跑起来再回来看，就会有 Token 与耗时统计' })
@@ -239,12 +246,26 @@ export function ContextStats({ profile }) {
           ? fmtTokens(event.from) + ' → ' + fmtTokens(event.to)
           : '+' + fmtTokens(event.tokens)))))
 
+  const sessionName = String(profile.title ?? '').trim() || String(profile.sessionId ?? '').trim() || '（未命名会话）'
+  const picker = Array.isArray(options) && options.length > 1
+    ? h(Select, {
+      className: 'w-80',
+      value: String(profile.sessionId ?? ''),
+      options: options.map(item => ({
+        value: String(item.sessionId ?? ''),
+        label: (String(item.title ?? '').trim() || String(item.taskId ?? '').trim() || String(item.sessionId ?? '')) + ' · ' + fmtTime(Number(item.at ?? 0)),
+      })),
+      'aria-label': '选择要看的会话',
+      onChange: event => { if (typeof onPick === 'function') onPick(event.target.value) },
+    })
+    : null
   return h('div', { className: 'mt-1 flex min-w-0 flex-col gap-3', 'data-context-stats': '' },
-    h('div', { className: 'flex min-w-0 flex-wrap items-baseline gap-2 ' + HINT },
-      h('span', null, '会话 ' + (profile.sessionId === '' ? '（未知）' : profile.sessionId)),
-      h('span', null, '· ' + (profile.model === '' ? '模型未知' : profile.model)),
-      h('span', null, '· ' + Number(profile.turns ?? 0) + ' 轮 / ' + Number(profile.steps ?? 0) + ' 步 · 工具 ' + Number(profile.toolCalls ?? 0) + ' 次'),
-      profile.startedAt > 0 ? h('span', null, '· 起于 ' + fmtTime(Math.round(profile.startedAt))) : null),
+    h('div', { className: 'flex min-w-0 flex-wrap items-center gap-2', 'data-context-head': '' },
+      h('span', { className: 'text-body-2-semibold text-text-primary', 'data-context-expert': '' }, expertLabel),
+      h('span', { className: 'min-w-0 truncate text-body-2-regular text-text-secondary', title: String(profile.sessionId ?? ''), 'data-context-session': '' }, '会话「' + sessionName + '」'),
+      taskLabel === '' ? null : h('span', { className: HINT, 'data-context-task': '' }, taskLabel),
+      h('span', { className: HINT }, '· ' + (profile.model === '' ? '模型未知' : profile.model) + ' · ' + Number(profile.turns ?? 0) + ' 轮 / ' + Number(profile.steps ?? 0) + ' 步 · 工具 ' + Number(profile.toolCalls ?? 0) + ' 次' + (profile.startedAt > 0 ? ' · 起于 ' + fmtTime(Math.round(profile.startedAt)) : '')),
+      picker),
     h('div', { className: 'grid min-w-0 grid-cols-1 gap-3 xl:grid-cols-2' },
       tokenCard, timingCard, contextCard, timelineCard, browserCard, eventCard))
 }

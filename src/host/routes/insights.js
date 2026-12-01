@@ -1,3 +1,4 @@
+import { basename, dirname } from 'node:path'
 import {
   buildDashboard,
 } from '../executor.js'
@@ -51,7 +52,14 @@ if (method === 'POST' && route === '/contexts') {
     // threshold 可传：默认 60%，调小可以在真实数据上验证告警链路
     const threshold = Number(body?.threshold)
     const aggregated = aggregateContext(sessions, Number.isFinite(threshold) && threshold > 0 ? threshold : undefined)
-    host.sendJson(res, 200, { ok: true, ...aggregated, threshold: Number.isFinite(threshold) && threshold > 0 ? threshold : 60, at: Date.now() })
+    /* 行上补「专家名」：会话目录里只有 id（architect / expert-xxxx），
+       界面要看的是名册里的中文名（架构师…），这里直接给，免得每个消费者自己去 config 里查。 */
+    const roster = store.snapshot().config.experts ?? []
+    const rows = (aggregated.rows ?? []).map(row => {
+      const expert = roster.find(item => item.id === row.expert) ?? null
+      return { ...row, expertName: String(expert?.name ?? ''), expertEmoji: String(expert?.emoji ?? '') }
+    })
+    host.sendJson(res, 200, { ok: true, ...aggregated, rows, threshold: Number.isFinite(threshold) && threshold > 0 ? threshold : 60, at: Date.now() })
     return true
   }
   if (method === 'POST' && route === '/contexts/session') {
@@ -59,9 +67,14 @@ if (method === 'POST' && route === '/contexts') {
     const body = await host.readJsonBody(req)
     const expert = String(body.expert ?? '')
     const wantedTask = String(body.taskId ?? '').trim()
+    const wantedSession = String(body.session ?? '').trim()
     const sessions = await collectSessionUsage()
+    const sessionIdOf = (item) => basename(dirname(String(item?.file ?? '')))
     const mine = sessions
-      .filter(item => item.expert === expert && (wantedTask === '' || String(item.taskId ?? '') === wantedTask))
+      .filter(item => item.expert === expert)
+      .filter(item => wantedTask === '' || String(item.taskId ?? '') === wantedTask)
+      // 同一张卡可能派过多次：要精确到「哪一次会话」就传 session
+      .filter(item => wantedSession === '' || sessionIdOf(item) === wantedSession)
       .sort((a, b) => Number(b.at) - Number(a.at))
     if (mine.length === 0) {
       host.sendJson(res, 200, { ok: false, error: '这个专家还没有会话记录' })
@@ -80,6 +93,15 @@ if (method === 'POST' && route === '/contexts') {
       sessions: mine.length,
       taskId: String(mine[0].taskId ?? ''),
       sessionId: String(profile?.sessionId ?? ''),
+      /* 「专家 + 会话名」：会话名来自宿主的 session/title，卡号/卡标题从任务里补；
+         界面上一行就能说清「这是谁、哪个会话、哪张卡」，不用再拿 studio-t-xxxx-architect 去猜。 */
+      title: String(profile?.title ?? mine[0].title ?? ''),
+      expertName: String(expertConfig.name ?? ''),
+      expertEmoji: String(expertConfig.emoji ?? ''),
+      taskCode: String(card?.code ?? ''),
+      taskTitle: String(card?.title ?? ''),
+      // 同一个专家可能有多个会话（同一张卡重派、换卡）：给个下拉，别只能看最近那次
+      options: mine.slice(0, 20).map(item => ({ sessionId: sessionIdOf(item), taskId: String(item.taskId ?? ''), title: String(item.title ?? ''), at: Number(item.at ?? 0) })),
       profile,
       breakdown: breakdownContext(mine[0], String(expertConfig.prompt ?? '').length),
       engine: anchor === null ? null : { total: Number(anchor.totalTokens ?? 0), input: Number(anchor.inputTokens ?? 0), output: Number(anchor.outputTokens ?? 0), cacheRead: Number(anchor.cacheReadTokens ?? 0), at: Number(card?.insight?.at ?? 0) },

@@ -302,7 +302,7 @@ GitHub Actions（`.github/workflows/release.yml`）会依次：校验 tag 与 `p
 | `npm run verify:toast` | toast 真的出现在门户容器里、有尺寸、4 秒后消失（7 项） |
 | `npm run verify:cases` | 用例库里草稿看得见、筛得出来：`只看无断言` 选中后只剩草稿，切回全部行数复原（8 项） |
 | `npm run verify:tiers` | **三层测试端到端**：真宿主（`apply(ctx)` + 真路由 + 临时 SQLite，不碰用户库）+ 真 client.js + 真 Chrome。验 `/state` 的 `caseTiers`、卡片正面缺层提示、抽屉三层进度块、`不适用 + 理由` / `恢复适用`（真的发请求）、「跑这层」真执行、缺口消失后的门禁与无 pageerror（31 项） |
-| `npm run verify:contexts` | 上下文统计：假宿主挂真 client.js，用**合成会话**跑真实的 `context-profile.js`，点开一个专家量六块统计（Token 环形图 / 耗时环形图 / 当前上下文堆叠 / 时间线柱子长起来 / 压缩点标记 / 注入事件）、深色主题跟着换底色、pageerror 为空（13 项）；已接进 `release:preflight` |
+| `npm run verify:contexts` | 上下文统计：假宿主挂真 client.js，用**合成会话**跑真实的 `context-profile.js`，点开一个专家量六块统计（Token 环形图 / 耗时环形图 / 当前上下文堆叠 / 时间线柱子长起来 / 压缩点标记 / 注入事件）、抬头写清「专家（id）+ 会话名 + 卡号」、多会话可切换、深色主题跟着换底色、pageerror 为空（17 项）；已接进 `release:preflight` |
 | `npm run verify:a11y` | 无障碍：6 个页签的正文对比度（WCAG AA）、交互元素可访问名称、Tab 焦点可见、卡片抽屉的 dialog 语义与焦点圈；`A11Y_THEME=dark` 量暗色 |
 | `npm run verify:ax` | 无障碍树（CDP AX tree）：交互节点命名、可聚焦却被 ignored、标题跳级、对话框名称。**暂未接入发版闸门**；8 页签 + 抽屉的 AX 命名检查已并入 `verify:pages`，真机 `verify:ax` 仍需 token 复跑 |
 | `npm run review:layout` | 24 个模块的字号/溢出/内联硬编码颜色巡检 |

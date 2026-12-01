@@ -47,6 +47,7 @@ test('textChars / userCategoryOf：只数正文，按来源归类', () => {
 function fixture(extra = {}) {
   const lines = [
     { type: 'session', version: 4, id: 'studio-t-1-dev', createdAt: 1000 },
+    { type: 'session/title', time: 1000, data: { title: '[架构师] 测试会话' } },
     { type: 'request/context', time: 1001, data: { contextWindow: 100000, model: 'm1', provider: 'p1' } },
     { type: 'request/header', time: 1002, data: { header: { config: { model: 'm1', provider: 'p1' }, tools: [{ name: 'a', description: 'x'.repeat(300) }] } } },
     { type: 'system/message', time: 1003, data: { message: { role: 'system', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 's'.repeat(300) }] } } },
@@ -79,6 +80,7 @@ function fixture(extra = {}) {
 test('profileSession：类别、计数、当前上下文与缓存命中', () => {
   const profile = profileSession(fixture())
   assert.equal(profile.sessionId, 'studio-t-1-dev')
+  assert.equal(profile.title, '[架构师] 测试会话', '会话名取自 session/title')
   assert.equal(profile.model, 'm1')
   assert.equal(profile.calls, 1)
   assert.equal(profile.contextWindow, 100000)

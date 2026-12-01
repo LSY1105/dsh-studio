@@ -113,6 +113,8 @@ export function profileSession(entries) {
   let model = ''
   let provider = ''
   let sessionId = ''
+  let title = ''
+  let cwd = ''
   let turns = 0
   let toolCallCount = 0
   let retries = 0
@@ -135,7 +137,18 @@ export function profileSession(entries) {
     const data = entry.data ?? {}
     const at = Number(entry.time ?? 0)
     touch(at)
-    if (type === 'session') { sessionId = String(entry.id ?? data.id ?? ''); continue }
+    if (type === 'session') {
+      sessionId = String(entry.id ?? data.id ?? '')
+      cwd = String(data.cwd ?? '')
+      continue
+    }
+    /* 会话名：宿主在会话头之后会补一条 session/title（形如「[架构师] p3 项目级 provider 覆盖」）。
+       界面上一行「专家 + 会话名」比一串 studio-t-xxxx-architect 好认，所以画像里带上它。 */
+    if (type === 'session/title') {
+      const name = String(data.title ?? '').trim()
+      if (name !== '') title = name
+      continue
+    }
     if (type === 'turn/start') { turns += 1; turn = Number(data.turn ?? turn); continue }
     if (type === 'turn/end') { turn = Number(data.turn ?? turn); continue }
     if (type === 'step/start') {
@@ -318,6 +331,8 @@ export function profileSession(entries) {
   const cacheHit = usage.input + usage.cacheRead > 0 ? usage.cacheRead / (usage.input + usage.cacheRead) : null
   return {
     sessionId,
+    title,
+    cwd,
     model,
     provider,
     startedAt,
