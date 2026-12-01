@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import zlib from 'node:zlib'
 import { decodeZstdLog, frameLengthAt, frameRanges } from '../src/host/zstd-log.js'
 import {
-  charsToTokens, compactionEvents, condenseEvents, profileSession, sampleTimeline, streamTimings, textChars, userCategoryOf,
+  charsToTokens, compactionEvents, condenseEvents, injectSummary, profileSession, sampleTimeline, streamTimings, textChars, userCategoryOf,
 } from '../src/host/context-profile.js'
 import { donutSegments, fmtDuration, fmtElapsed, fmtTokens } from '../web/src/studio/format.js'
 
@@ -214,4 +214,27 @@ test('sessionsRoot 认 DSH_HOME（和宿主库同一套口径），没设才回 
   delete process.env.DSH_HOME
   assert.equal(sessionsRoot(), join(homedir(), '.dsh', 'sessions'))
   if (before !== undefined) process.env.DSH_HOME = before
+})
+test('注入按来源聚合：次数 / token / 占比（issue #250 的统计维度）', () => {
+  const events = [
+    { kind: 'inject', source: 'skill-catalog', chars: 3000 },
+    { kind: 'inject', source: 'skill-catalog', chars: 1000 },
+    { kind: 'inject', source: 'runtime-context', chars: 500 },
+    { kind: 'inject', source: 'time-context', chars: 100 },
+    { kind: 'compact', chars: 0 },
+  ]
+  const summary = injectSummary(events)
+  assert.equal(summary.total.count, 4, '压缩点不算注入')
+  assert.equal(summary.rows[0].source, 'skill-catalog')
+  assert.equal(summary.rows[0].count, 2)
+  assert.equal(summary.rows[0].chars, 4000)
+  assert.equal(summary.rows.reduce((sum, row) => sum + row.percent, 0), 100, '占比合计 100%（四舍五入后允许 ±1，这里正好）')
+})
+
+test('事件采样：压缩点单独限额，不再把真实注入挤出名额', () => {
+  const injections = Array.from({ length: 30 }, (_, index) => ({ at: index, kind: 'inject', source: 'skill-catalog', chars: 100, label: '注入 ' + index }))
+  const compactions = Array.from({ length: 20 }, (_, index) => ({ at: index, kind: 'compact', chars: 0, label: '压缩 ' + index }))
+  const list = condenseEvents([...injections, ...compactions], 24)
+  assert.equal(list.filter(item => item.kind === 'compact').length, 4, '压缩点最多 4 条')
+  assert.equal(list.filter(item => item.kind !== 'compact').length, 20, '剩下的名额都给真实注入')
 })

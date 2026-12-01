@@ -189,7 +189,7 @@ export function profileSession(entries) {
       } else {
         chars.inject += body
         counts.inject += 1
-        events.push({ at, turn, step, kind: 'inject', key: 'inject', label: '系统提示更新·' + (kind === '' ? 'system' : kind), chars: body })
+        events.push({ at, turn, step, kind: 'inject', key: 'inject', source: kind === '' ? 'system-prompt' : kind, label: '系统提示更新·' + (kind === '' ? 'system' : kind), chars: body })
       }
       continue
     }
@@ -199,8 +199,8 @@ export function profileSession(entries) {
       const key = userCategoryOf(kind)
       chars[key] += body
       counts[key] += 1
-      if (key === 'skill') events.push({ at, turn, step, kind: 'inject', key: 'skill', label: '目录更新·skill-catalog', chars: body })
-      else if (key === 'inject') events.push({ at, turn, step, kind: 'inject', key: 'inject', label: '状态快照·' + (kind === '' ? 'context' : kind), chars: body })
+      if (key === 'skill') events.push({ at, turn, step, kind: 'inject', key: 'skill', source: 'skill-catalog', label: '目录更新·skill-catalog', chars: body })
+      else if (key === 'inject') events.push({ at, turn, step, kind: 'inject', key: 'inject', source: kind === '' ? 'runtime-context' : kind, label: '状态快照·' + (kind === '' ? 'context' : kind), chars: body })
       continue
     }
     if (type === 'agent/inbox/spliced') {
@@ -209,7 +209,7 @@ export function profileSession(entries) {
       for (const item of inserted) {
         const kind = String(item?.source?.kind ?? '')
         if (kind === '' || kind === 'user') continue
-        events.push({ at, turn, step, kind: 'inject', key: 'inject', label: '注入·' + kind, chars: textChars(item?.content) })
+        events.push({ at, turn, step, kind: 'inject', key: 'inject', source: kind, label: '注入·' + kind, chars: textChars(item?.content) })
       }
       continue
     }
@@ -354,6 +354,9 @@ export function profileSession(entries) {
       parts: contextParts,
     },
     timeline: sampleTimeline(timeline, 40),
+    /* 事件是**样本**，统计在 inject 里：issue #250 实测 251 个注入只露 24 条（8%），
+       而 24 个名额还被压缩点挤掉了 17 个 —— 真实注入只剩 7 条，skill-catalog 25 次只露 2 次。 */
+    inject: injectSummary(events),
     events: condenseEvents([...events, ...compactionEvents(timeline)], 24),
     timing,
   }
@@ -372,13 +375,57 @@ export function sampleTimeline(points, maxPoints = 40) {
   })
 }
 
-/** 事件只留最近 limit 条，并补上 token 估算与增量。 */
-export function condenseEvents(events, limit = 24) {
-  const list = (Array.isArray(events) ? events : [])
-    .filter(item => Number(item?.chars ?? 0) > 0 || item?.kind === 'compact')
-    .map(item => ({ ...item, tokens: charsToTokens(item.chars) }))
-  const tail = list.slice(Math.max(0, list.length - limit))
-  return tail.reverse()
+/** 注入来源的固定名字：统计与事件样本共用，前端不用再切 `·` 后面的字符串。 */
+export const INJECT_LABEL = {
+  'skill-catalog': '技能目录',
+  'runtime-context': '状态快照',
+  'time-context': '时间上下文',
+  'tool-jobs': '工具作业',
+  'system-prompt': '系统提示',
+  'system': '系统',
+  context: '上下文注入',
+}
+
+/** 按来源聚合注入：次数 / 字符 / token / 占比。
+ *  issue #250：面板原来是明细流水，回答不了「什么在吃我的上下文」——那本来是统计问题。 */
+export function injectSummary(events, limit = 8) {
+  const list = (Array.isArray(events) ? events : []).filter(item => item !== null && typeof item === 'object' && item.kind !== 'compact')
+  const map = new Map()
+  let totalChars = 0
+  for (const item of list) {
+    const source = String(item?.source ?? item?.key ?? 'other')
+    const chars = Math.max(0, Number(item?.chars) || 0)
+    totalChars += chars
+    const entry = map.get(source) ?? { source, label: INJECT_LABEL[source] ?? source, count: 0, chars: 0 }
+    entry.count += 1
+    entry.chars += chars
+    map.set(source, entry)
+  }
+  const rows = [...map.values()]
+    .map(entry => ({ ...entry, tokens: charsToTokens(entry.chars) }))
+    .sort((a, b) => b.tokens - a.tokens || b.count - a.count)
+  const totalTokens = rows.reduce((sum, row) => sum + row.tokens, 0)
+  for (const row of rows) row.percent = totalTokens === 0 ? 0 : Math.round((row.tokens / totalTokens) * 100)
+  const totalCount = rows.reduce((sum, row) => sum + row.count, 0)
+  return {
+    total: { count: totalCount, chars: totalChars, tokens: totalTokens },
+    chars: totalChars,
+    rows: rows.slice(0, limit),
+    hidden: Math.max(0, rows.length - limit),
+  }
+}
+
+/** 事件只留最近 limit 条，并补上 token 估算与增量。
+ *  压缩点单独限额（默认 4 条）：它有信息量，但不是「什么在吃上下文」的答案 ——
+ *  以前压缩点挤进尾部，把真实注入整批挤出 24 条名额。 */
+export function condenseEvents(events, limit = 24, compactLimit = 4) {
+  const list = (Array.isArray(events) ? events : []).filter(item => Number(item?.chars ?? 0) > 0 || item?.kind === 'compact')
+  const compacts = list.filter(item => item.kind === 'compact').slice(-Math.max(0, compactLimit))
+  const rest = list.filter(item => item.kind !== 'compact')
+  const budget = Math.max(0, limit - compacts.length)
+  const picked = [...rest.slice(Math.max(0, rest.length - budget)), ...compacts]
+    .sort((a, b) => Number(a?.at ?? 0) - Number(b?.at ?? 0))
+  return picked.map(item => ({ ...item, tokens: charsToTokens(item.chars) })).reverse()
 }
 
 /** 压缩点：从时间线里用量掉下去的位置补事件（日志没有显式的压缩事件）。 */

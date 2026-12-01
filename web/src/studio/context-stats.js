@@ -228,23 +228,39 @@ export function ContextStats({ profile, expertLabel = '', taskLabel = '', option
       h('span', { className: NUM + ' w-14 text-end' }, fmtTokens(part.tokens)),
       h('span', { className: NUM + ' w-10 text-end' }, (part.percent ?? 0) + '%'))))
 
+  /* 这张卡回答的是「什么在吃我的上下文」——那是统计问题（issue #250：251 个注入只露 24 条、
+     其中 17 个名额还被压缩点占掉）。所以先按来源聚合，再给最近几条样本。 */
+  const inject = profile.inject !== null && typeof profile.inject === 'object' ? profile.inject : null
+  const sample = events.slice(0, 8)
   const eventCard = h(ChartCard, {
     title: '上下文事件',
-    aside: events.length === 0 ? '没有注入事件' : '最近 ' + events.length + ' 条',
-    footer: '注入来自技能目录更新、状态快照与平台消息；压缩点由上下文回落推断',
+    aside: inject === null ? '没有注入事件' : '共 ' + inject.total.count + ' 次 · ' + fmtTokens(inject.total.tokens),
+    footer: inject === null
+      ? ''
+      : '按来源聚合（token 按字符估算）· 下面是最近 ' + sample.length + ' 条样本；压缩点最多留 4 条，不再挤掉真实注入',
   },
-    events.length === 0
+    inject === null
       ? h(EmptyState, { title: '这次会话没有注入事件', hint: '没有技能目录更新、状态快照或压缩' })
-      : events.map((event, index) => h('div', { key: String(event.at) + '-' + index, className: LINE },
-        h('span', {
-          className: 'shrink-0 rounded px-1.5 py-0.5 text-caption-2-medium '
-            + (event.kind === 'compact' ? 'bg-status-yellow-background text-status-yellow-text' : 'bg-background-secondary-default text-text-secondary'),
-        }, event.kind === 'compact' ? '压缩' : '注入'),
-        h('span', { className: 'min-w-0 flex-1 truncate text-text-secondary', title: event.label }, event.label),
-        h('span', { className: HINT + ' shrink-0' }, 'T' + event.turn + ' S' + event.step),
-        h('span', { className: NUM + ' w-20 text-end' }, event.kind === 'compact'
-          ? fmtTokens(event.from) + ' → ' + fmtTokens(event.to)
-          : '+' + fmtTokens(event.tokens)))))
+      : [
+        ...inject.rows.map((row, index) => h('div', { key: 'src-' + row.source, className: LINE },
+          h('span', { className: DOT, style: { background: colorOf(String(row.source), index) } }),
+          h('span', { className: 'min-w-0 flex-1 truncate text-text-secondary', title: row.label }, row.label),
+          h('span', { className: NUM + ' w-14 text-end' }, row.count + ' 次'),
+          h('span', { className: NUM + ' w-16 text-end' }, fmtTokens(row.tokens)),
+          h('span', { className: NUM + ' w-10 text-end' }, (row.percent ?? 0) + '%'))),
+        inject.hidden > 0 ? h('div', { className: HINT }, '还有 ' + inject.hidden + ' 类来源没列出（占比更小）') : null,
+        sample.length === 0 ? null : h('div', { className: HINT + ' mt-1' }, '最近事件'),
+        ...sample.map((event, index) => h('div', { key: String(event.at) + '-' + index, className: LINE },
+          h('span', {
+            className: 'shrink-0 rounded px-1.5 py-0.5 text-caption-2-medium '
+              + (event.kind === 'compact' ? 'bg-status-yellow-background text-status-yellow-text' : 'bg-background-secondary-default text-text-secondary'),
+          }, event.kind === 'compact' ? '压缩' : '注入'),
+          h('span', { className: 'min-w-0 flex-1 truncate text-text-secondary', title: event.label }, event.label),
+          h('span', { className: HINT + ' shrink-0' }, 'T' + event.turn + ' S' + event.step),
+          h('span', { className: NUM + ' w-20 text-end' }, event.kind === 'compact'
+            ? fmtTokens(event.from) + ' → ' + fmtTokens(event.to)
+            : '+' + fmtTokens(event.tokens)))),
+      ])
 
   const sessionName = String(profile.title ?? '').trim() || String(profile.sessionId ?? '').trim() || '（未命名会话）'
   const picker = Array.isArray(options) && options.length > 1
