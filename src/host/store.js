@@ -422,24 +422,12 @@ export class StudioStore {
       }
       this.state.config.schema = 7
     }
-    if (Number(this.state.config.schema ?? 1) < 8) {
-      /* 自动派单的默认白名单扩大：旧默认只有 design / dev_ready / test，
-         卡停在「开发中 / 待评审 / 待验收」就再也不动（真机 22 张开着的卡里 20 张在白名单外）。
-         只在用户**没动过默认值**时才换（值恰好等于旧默认），自己收窄过的保持原样。 */
-      const agents = this.state.config.agents ?? {}
-      /* 历史默认值有两版：3 值（design/dev_ready/test）与 4 值（clarify/design/dev_ready/test）。
-         只认 3 值会把 4 值老配置当成「用户自己收窄过」，于是 dev/review/accept 永远不自动派
-         （真机 issue #166：16 张卡里只有 3 张在流）。这里按「等于任一历史默认值」判。 */
-      const legacyDefaults = [
-        ['design', 'dev_ready', 'test'],
-        ['clarify', 'design', 'dev_ready', 'test'],
-      ]
-      const untouched = Array.isArray(agents.autoStatuses)
-        && legacyDefaults.some(legacy => agents.autoStatuses.length === legacy.length
-          && legacy.every(id => agents.autoStatuses.includes(id)))
-      if (untouched) this.state.config.agents = { ...agents, autoStatuses: STATUS_IDS.filter(id => id !== 'done') }
-      this.state.config.schema = 8
-    }
+    if (Number(this.state.config.schema ?? 1) < 8) this.state.config.schema = 8
+    /* 自动派单白名单的历史默认值校正：以前只在 `schema < 8` 里跑，迁移早就走到 8/9 的库
+       永远吃不到后来的补丁（issue #251：本机 schema=9、autoStatuses 仍是 4 值老默认，
+       6 张卡停在待评审零派单）。现在每次加载都幂等校一次：只有值**等于**任一历史默认才动，
+       用户自己收窄过的保持原样。 */
+    this.upgradeLegacyAutoStatuses()
     if (Number(this.state.config.schema ?? 1) < 9) {
       /* 需求卡以前直接蹭需求编号（同一需求下每张卡都叫 REQ-2026-003，更早的老数据还有 REQ-001 这种）：
          改成「需求编号-NN」。卡与需求一眼分得开，云盘交付物文件名（`<卡编号>-…`）也不再互相覆盖。
@@ -631,6 +619,23 @@ export class StudioStore {
    * 供 #scrubLegacySnapshots 判断能不能擦历史快照。
    * 幂等：内存里已经是空串（已剥离）或密钥文件里已经是同一个值 → 直接返回，不重复搬、不覆盖新 key。
    */
+  /** 把「值恰好等于某版历史默认」的 autoStatuses 换成当前默认（幂等，issue #251）。
+   *  返回 true 表示这次真的换了，便于测试与日志。 */
+  upgradeLegacyAutoStatuses() {
+    const agents = this.state?.config?.agents ?? {}
+    const current = Array.isArray(agents.autoStatuses) ? agents.autoStatuses : []
+    const next = STATUS_IDS.filter(id => id !== 'done')
+    if (current.length === next.length && next.every((id, index) => current[index] === id)) return false
+    const legacyDefaults = [
+      ['design', 'dev_ready', 'test'],
+      ['clarify', 'design', 'dev_ready', 'test'],
+    ]
+    const untouched = legacyDefaults.some(legacy => current.length === legacy.length && legacy.every(id => current.includes(id)))
+    if (!untouched) return false
+    this.state.config.agents = { ...agents, autoStatuses: next }
+    return true
+  }
+
   async #migrateDocsKey() {
     if (this.secrets === null) return false
     const plaintext = String(this.state.config.docs?.weknora?.apiKey ?? '').trim()
