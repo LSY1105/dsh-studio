@@ -291,6 +291,7 @@ GitHub Actions（`.github/workflows/release.yml`）会依次：校验 tag 与 `p
 | `npm run verify:fence` | `/studio-api` 的**信任栅栏**（把 `index.js` 注册的真实 handler 挂在假宿主上发真 HTTP）：无会话读台账要 401、伪造 `Host`（DNS rebinding）要 403、跨站 `Origin` 要 403、公开提单页匿名可用但同样挡住跨站、`/health` 不要登录。单测验不到「handler 里到底调没调」，真机探针又要部署，这层夹在中间 |
 | `npm run verify:mirror` | 本地演练 GitHub Packages 镜像的改名步骤（只在打 tag 时才跑的东西，提前在本地验一遍） |
 | `npm run verify:tdz` | 作用域级“先用后声明”扫描（TDZ）：浏览器里的 `Cannot access 'x' before initialization` 就是这么来的，`node --check` 查不出。已接进 `release:check` |
+| `npm run audit:config` | 「只写不读」的配置项扫描：把 `defaultConfig()` 的每个叶子键在宿主/前端源码里的读点数出来，读点 0 就是摆设开关（2026-12-01 用它抓到 `feishu.autoSyncArtifacts` 与 `ldap.defaultRole`） |
 | `npm run verify:pack` | 打包后自检（**验的是要发的 tarball**）：patch 在包里且 `name` 等于包名、`exports`/`dsh` 指向的文件都在、`index.js` 能被真的 import。已接进 `release:check` |
 | `npm run release:check` | 发版前文档自检：CHANGELOG 有本版条目、compatibility 版本号一致、README 提到的脚本都存在；**改了代码却没改 README 会直接红** |
 | `npm test` | 契约测试（**条数以 `npm test` 输出为准，不在文档里写死**）：manifest、产物哈希、宿主接口、跨模块导入、只读绑定赋值、迁移与文档一致性、门禁纯函数、快捷键解析 |
