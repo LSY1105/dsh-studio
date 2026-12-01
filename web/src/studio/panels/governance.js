@@ -73,6 +73,10 @@ export function AccessPanel({ state, config, onChanged }) {
     setDraft({ name: '', role: 'member' })
   }
 
+  /* 名单里有没有管理员：没有的话这份配置会自锁 —— 连「关掉成员权限」本身都会被 403
+     （issue #241）。这里把判据和提示都摆出来，并给一个能救回来的按钮。 */
+  const admins = (access.members ?? []).filter(member => member.role === 'admin')
+  const lockedOut = access.enabled === true && admins.length === 0
   const people = Array.from(new Set(audit.map(item => item.by))).sort()
   const keyword = queryText.trim().toLowerCase()
   const matched = audit.filter(item => (onlyBy === '' || item.by === onlyBy)
@@ -120,6 +124,16 @@ export function AccessPanel({ state, config, onChanged }) {
       }),
       access.enabled === true && (access.members ?? []).length === 0
         ? h('div', { className: ERR, role: 'alert' }, '已启用但名单是空的：除了名单里的人，其他人都动不了。先把你自己加进去。')
+        : null,
+      lockedOut
+        ? h('div', { className: ERR, role: 'alert', 'data-access-locked-out': '' },
+          '已启用，但名单里**没有任何管理员**：所有写操作（包括关掉这个开关）都会被拦。',
+          h('div', { className: 'mt-2' },
+            h(Button, {
+              variant: 'primary', size: 'sm', disabled: busy,
+              onClick: () => void act('/access/save', { member: { name: currentUser(), role: 'admin' } }),
+            }, `把「${currentUser()}」设为管理员`)),
+          h('div', { className: HINT }, '如果上面那个按钮也被拦（不在本机打开的面板），请用页头「登录 → 本地超管」登录一次。'))
         : null,
       access.enabled === true
         ? h(SwitchToggle, {
