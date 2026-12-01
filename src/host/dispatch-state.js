@@ -46,6 +46,18 @@ export const RUNNING_TIMEOUT_MS = 10 * 60 * 1000
 export const HANDOFF_COOLDOWN_MS = 60 * 1000
 export const HANDOFF_MAX_ATTEMPTS = 3
 
+/** 永久性派单错误：重试只会白烧时间和 token。
+ *  issue #243 实测：凭据缺失时同一张卡 5 秒一轮重试满了 69 轮（全会话 55% 的轮次、0 产出）。
+ *  返回「人话原因」或不返回（空串）= 可重试。 */
+export function permanentAgentError(message) {
+  const value = String(message ?? '')
+  if (value === '') return ''
+  if (/MISSING_CREDENTIAL|no API key|invalid api key|unauthorized|forbidden|\b401\b|\b403\b/i.test(value)) return '凭据没配好'
+  if (/no available channel|model not found|\b404\b/i.test(value)) return '模型或通道不可用'
+  if (/\b400\b/.test(value) && !/\b429\b/.test(value)) return '请求被模型服务拒绝'
+  return ''
+}
+
 export function dispatchPhase(task, ctx = {}) {
   const dispatch = task?.dispatch ?? null
   if (dispatch === null || typeof dispatch !== 'object') return 'queued'

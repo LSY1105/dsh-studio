@@ -93,9 +93,11 @@ if (method === 'POST' && route === '/agents/compact') {
   rejectUnknownFields('/agents/compact', body)
   try {
     const result = await host.compactSession(String(body.sessionId ?? '').trim(), { force: body.force === true })
-    host.sendJson(res, 200, { ok: true, ...result })
+    /* 压不动时给结构化原因（code / hint / 请求量 vs 窗口），别只回一个 compacted:false（issue #243）。 */
+    if (result?.failure !== undefined) host.sendJson(res, 400, { ok: false, ...result.failure, canRetry: result.failure.code !== 'compact_over_window', ...{ sessionId: result.sessionId, pressure: result.pressure, bytesBefore: result.bytesBefore, bytesAfter: result.bytesAfter } })
+    else host.sendJson(res, 200, { ok: true, ...result })
   } catch (error) {
-    host.sendJson(res, 400, { ok: false, error: String(error?.message ?? error).slice(0, 300) })
+    host.sendJson(res, 400, { ok: false, code: String(error?.code ?? 'compact_failed'), error: String(error?.message ?? error).slice(0, 300), hint: String(error?.hint ?? '') })
   }
   return true
 }

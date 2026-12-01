@@ -75,7 +75,8 @@ test('97% 以上算溢出，用 context-overflow；压缩失败不抛', async ()
   const broken = makeCtx({ ratio: 0.99, compactionThrows: true })
   const bundle = deps(broken.ctx)
   const result = await compactTight(bundle.deps, { session: { id: 's2' } }, undefined)
-  assert.equal(result, null, '失败返回 null，不往上抛')
+  assert.equal(result.ok, false, '失败返回结构化失败（issue #243：不能只回 null，接口要能说出为什么）')
+  assert.equal(result.code, 'compact_failed')
   assert.match(bundle.notes.join(' '), /压缩失败/)
 })
 
@@ -89,7 +90,9 @@ test('压出 0 token（等于没压）：不写历史、不报成功', async () 
 
 test('没有 compaction 服务或没有 session：安全跳过（不抛）', async () => {
   const noService = { get: () => undefined }
-  assert.equal(await compactTight({ ctx: noService }, { session: { id: 's' } }, undefined), null)
+  const noBackend = await compactTight({ ctx: noService }, { session: { id: 's' } }, undefined)
+  assert.equal(noBackend.ok, false)
+  assert.equal(noBackend.code, 'no_backend', '没有压缩后端要明说，不能静默')
   const { ctx } = makeCtx()
   assert.equal(await compactTight(deps(ctx).deps, undefined, undefined), null)
   assert.equal(await compactTight(deps(ctx).deps, { session: null }, undefined), null)

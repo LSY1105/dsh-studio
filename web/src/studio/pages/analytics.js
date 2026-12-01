@@ -84,6 +84,8 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
   /* 上下文接口失败要单独记：以前被 catch 成空 rows，界面显示「还没有专家会话记录」——
      把「读不到」说成「没有数据」，排查方向全错。 */
   const [contextsError, setContextsError] = React.useState(null)
+  /* 这台机器有没有上下文压缩后端：没有的话要明说，不能让「点了没反应」（issue #243）。 */
+  const [compaction, setCompaction] = React.useState(null)
   const [ctxDetail, setCtxDetail] = React.useState(null)
   const [ctxOpen, setCtxOpen] = React.useState('')
   // 同一个专家可能有多个会话（同卡重派、换卡）：记住当前在看哪一个，换会话时重取
@@ -110,6 +112,7 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
   React.useEffect(() => {
     let alive = true
     /* 上下文接口挂了不该被说成「还没有会话记录」：错误与空态分开显示。 */
+    api('/agents').then(out => { if (alive) setCompaction(out?.compaction ?? null) }).catch(() => {})
     api('/contexts', { project, days })
       .then(out => { if (alive) { setContexts(out); setContextsError(null) } })
       .catch(cause => {
@@ -332,7 +335,12 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
             h('span', { style: { ...CTX_NUM, textAlign: 'right' } }, '重试'),
             h('span', { style: { ...CTX_NUM, textAlign: 'right' } }, '工具占比'),
             h('span', { style: { width: 12 } }, '')), rows.map(renderContextRow))
-    return h('div', { className: `${PANEL}`, 'data-analytics-panel': 'context' }, head, h('div', { className: PANEL_BODY }, body))
+    const compactionNote = compaction !== null && compaction.present !== true
+      ? h('div', { className: 'rounded-lg border border-separator-border bg-background-secondary-default px-3 py-2 text-body-2-regular text-text-primary', 'data-compaction-missing': '' },
+        '这台机器没有装上下文压缩后端（compaction）：长会话会顶满，压缩按钮也没效果。',
+        h('div', { className: HINT }, '装 dsh 官方的上下文压缩插件（compaction-basic），或换一个带压缩的 dsh 版本；已经顶满的会话建议换代——记忆在卡上（handoff + 交付物 + 最近评论）。'))
+      : null
+    return h('div', { className: `${PANEL}`, 'data-analytics-panel': 'context' }, head, h('div', { className: PANEL_BODY }, compactionNote, body))
   }
 
   /* 「返工最多的卡」是质量指标，不是成本：以前它落在「成本」页签里，团队找卡点时没人会去那儿翻。 */

@@ -7,7 +7,7 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { compactionSummary, compactionTriggerFor, contextLine, contextRatio } from './context-guard.js'
+import { compactErrorInfo, compactionSummary, compactionTriggerFor, contextLine, contextRatio } from './context-guard.js'
 
 /**
  * 让一个 agent 的会话按需压缩。
@@ -21,7 +21,13 @@ export async function compactTight(deps, agent, info, { force = false } = {}) {
   const session = agent?.session
   if (session === undefined || session === null) return null
   const compaction = deps.ctx?.get?.('compaction')
-  if (compaction === null || compaction === undefined) return null
+  /* 以前这里是静默 return：面板上只会看到「点了没反应」（issue #243 第 ② 条）。
+     现在返回一条结构化失败，调用方（/agents/compact、面板）能说出「这台机器没有压缩后端」。 */
+  if (compaction === null || compaction === undefined) {
+    const failure = { ok: false, code: 'no_backend', error: '这台机器没有上下文压缩实现（ctx.get("compaction") 为空）', hint: '装 @deepseek-ai/dsh-compaction-basic，或用带压缩的 dsh 版本（manual §8.2a）' }
+    deps.note?.(`上下文压缩不可用：${failure.error}`)
+    return failure
+  }
   const meter = deps.ctx?.get?.('tokenMeter')
   let ratio = null
   try {
@@ -40,8 +46,10 @@ export async function compactTight(deps, agent, info, { force = false } = {}) {
   try {
     result = await compaction.compactNow({ session, options, runMaintenance: task => task(new AbortController().signal) }, new AbortController().signal)
   } catch (error) {
-    deps.note?.(`上下文压缩失败（${trigger}）：${String(error?.message ?? error).slice(0, 120)}`)
-    return null
+    /* 失败原因要能回给调用方：以前 catch 把真实原因吞进 note，接口只回 compacted:false（issue #243 第 ③ 条）。 */
+    const failure = { ok: false, ...compactErrorInfo(error), trigger }
+    deps.note?.(`上下文压缩失败（${trigger}）：${failure.error}`)
+    return failure
   }
   const summary = compactionSummary(result)
   if (summary === '') return null
@@ -51,7 +59,7 @@ export async function compactTight(deps, agent, info, { force = false } = {}) {
       .appendHistory(info.taskId, `上下文 ${contextLine(ratio, trigger)}：${summary}（派单会话自动压缩）`)
       .catch(() => {})
   }
-  return result
+  return { ok: true, result }
 }
 
 /** dispatcher 侧的依赖打包：它自己只留两行委托（2000 行闸门逼的）。 */
@@ -89,7 +97,7 @@ export async function healContexts(deps) {
   for (const agent of live) {
     try {
       const result = await compactTight(deps, agent, undefined, { force: true })
-      if (result !== null && result !== undefined) healed += 1
+      if (result?.ok === true) healed += 1
     } catch { /* 单个会话失败不影响启动 */ }
   }
 
@@ -112,7 +120,7 @@ export async function healContexts(deps) {
     }
     try {
       const result = await compactTight(deps, handle?.agent, { taskId: task.id })
-      if (result !== null && result !== undefined) healed += 1
+      if (result?.ok === true) healed += 1
     } catch { /* 单个会话失败不影响启动 */ }
     finally {
       try { await handle?.dispose?.() } catch { /* 释放失败不影响别的会话 */ }
@@ -174,7 +182,12 @@ export async function compactStoredSession(deps, sessionId, { force = false } = 
   try {
     handle = await deps.resumeSession(id)
   } catch (error) {
-    throw new Error(`resume ${id} 失败：${String(error?.message ?? error).slice(0, 200)}`)
+    /* resume 失败最常见的就是「会话还开着」（active write handle）：翻译成人话再往上抛。 */
+    const info = compactErrorInfo(error)
+    const wrapped = new Error(`resume ${id} 失败：${info.error}`)
+    wrapped.code = info.code
+    wrapped.hint = info.hint
+    throw wrapped
   }
   try {
     const before = deps.sessionBytes?.(id) ?? null
@@ -186,14 +199,22 @@ export async function compactStoredSession(deps, sessionId, { force = false } = 
       const ratio = contextRatio(raw?.pressureTokens, raw?.contextWindow)
       pressure = { pressureTokens: raw?.pressureTokens ?? null, contextWindow: raw?.contextWindow ?? null, ratio }
     } catch { /* 量不到就留 null */ }
-    const result = force === true
-      ? await compactManual(deps, handle?.agent)
-      : await compactTight(deps, handle?.agent, undefined, {})
+    /* 手动入口走 compactManual（它抛错、返回宿主原始结果），这里统一包成 { ok, result }，
+       与 compactTight 的返回形状一致 —— 否则 compacted 会被算成 false（issue #243 第 ③ 条）。 */
+    let result
+    if (force === true) {
+      const raw = await compactManual(deps, handle?.agent)
+      result = { ok: raw !== null && raw !== undefined, result: raw }
+    } else {
+      result = await compactTight(deps, handle?.agent, undefined, {})
+    }
     const after = deps.sessionBytes?.(id) ?? null
     return {
       sessionId: id,
-      compacted: result !== null && result !== undefined,
-      shadowedTokenCount: Number(result?.shadowedTokenCount) || 0,
+      /* 压没压、为什么没压，都要能从这里读出来（issue #243 第 ③ 条）。 */
+      compacted: result?.ok === true,
+      ...(result?.ok === false ? { failure: { code: result.code, error: result.error, hint: result.hint, requestedTokens: result.requestedTokens, contextWindow: result.contextWindow } } : {}),
+      shadowedTokenCount: Number(result?.result?.shadowedTokenCount) || 0,
       pressure,
       mode: force === true ? 'compactNow' : 'compactIfNeeded',
       service: (() => {
