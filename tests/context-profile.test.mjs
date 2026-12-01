@@ -186,6 +186,12 @@ test('format：token / 时长 / 环形分段', () => {
   assert.equal(fmtDuration(101), '101ms')
   assert.equal(fmtDuration(42600), '42.6s')
   assert.equal(fmtDuration(221000), '3m41s')
+  // 秒不能是 60：四舍五入要进位到分钟
+  assert.equal(fmtDuration(59960), '1m0s')
+  assert.equal(fmtDuration(60960), '1m1s')
+  // 跨小时 / 跨天按大单位写，别出现「27192m60s」这种（真机 218 上见过）
+  assert.equal(fmtDuration(7 * 3600 * 1000 + 12 * 60 * 1000), '7h12m')
+  assert.equal(fmtDuration(18 * 86400 * 1000 + 21 * 3600 * 1000), '18d21h')
   const segments = donutSegments([{ key: 'a', value: 3 }, { key: 'b', value: 1 }], 10)
   assert.equal(segments.length, 2)
   assert.equal(segments[0].percent, 75)

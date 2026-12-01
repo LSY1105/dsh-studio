@@ -23,13 +23,25 @@ export function fmtTokens(value) {
   return String(Math.round(size))
 }
 
-/** 时长：101ms / 42.6s / 3m41s —— 和宿主「耗时统计」面板同一套写法。 */
+/**
+ * 时长：101ms / 42.6s / 3m41s / 7h12m / 18d21h（紧凑写法，和「3m41s」一致）。
+ * 长跨度不写成「27192m60s」：超过 1 小时按 h/m、超过 1 天按 d/h 记（会话被隔了半个月再唤醒时，
+ * 墙钟跨度就是这么长）；秒先四舍五入再进位，避免出现 60 秒。
+ */
 export function fmtDuration(ms) {
   const value = Math.max(0, Number(ms) || 0)
   if (value < 1000) return Math.round(value) + 'ms'
-  if (value < 60000) return (value / 1000).toFixed(1) + 's'
-  const minutes = Math.floor(value / 60000)
-  const seconds = Math.round((value % 60000) / 1000)
+  // 59.5s 往上交给分钟那条路：否则 toFixed(1) 会写出「60.0s」
+  if (value < 59500) return (value / 1000).toFixed(1) + 's'
+  let seconds = Math.round(value / 1000)
+  const days = Math.floor(seconds / 86400)
+  seconds -= days * 86400
+  const hours = Math.floor(seconds / 3600)
+  seconds -= hours * 3600
+  const minutes = Math.floor(seconds / 60)
+  seconds -= minutes * 60
+  if (days > 0) return days + 'd' + (hours > 0 ? hours + 'h' : '')
+  if (hours > 0) return hours + 'h' + (minutes > 0 ? minutes + 'm' : '')
   return minutes + 'm' + seconds + 's'
 }
 
