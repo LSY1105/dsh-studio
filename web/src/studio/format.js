@@ -63,3 +63,11 @@ export function donutSegments(parts, radius = 40) {
     return row
   })
 }
+/** 时长（毫秒 → 人话）：不到 1 分钟用秒，否则用分；「平均耗时 2344 秒」应写「39 分钟」。 */
+export function fmtElapsed(ms) {
+  const total = Math.max(0, Math.round((Number(ms) || 0) / 1000))
+  if (total < 60) return total + ' 秒'
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  return seconds === 0 ? minutes + ' 分钟' : minutes + ' 分 ' + seconds + ' 秒'
+}

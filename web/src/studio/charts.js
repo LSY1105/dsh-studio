@@ -45,15 +45,26 @@ export function BurnChart({ series }) {
   }))
   const line = coords.map((point, index) => `${index === 0 ? 'M' : 'L'}${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(' ')
   const area = `${line} L100,40 L0,40 Z`
+  const last = coords[coords.length - 1]
   return h('div', { className: 'flex flex-col gap-1', 'data-burn-chart': '' },
-    h('svg', { viewBox: '0 0 100 40', preserveAspectRatio: 'none', className: 'h-10 w-full', role: 'img', 'aria-label': '燃尽趋势', 'data-burn-svg': '' },
-      h('title', null, '燃尽趋势'),
-      h('path', { d: area, className: 'fill-accent-500/10 stroke-none' }),
-      h('path', { d: line, className: 'fill-none stroke-accent-500', strokeWidth: '1', vectorEffect: 'non-scaling-stroke' }),
-      coords.map(point => h('circle', { key: point.day, cx: point.x, cy: point.y, r: 1.1, className: 'fill-accent-500 stroke-accent-500' },
-        h('title', {}, `${point.day}：还剩 ${point.remaining} 张`))),
+    /* 图高从 h-10 提到 h-28：原来 40px 高、700px 宽 = 18:1，爬升/回落几乎看不出来（评审 P1-7）。
+       preserveAspectRatio="none" 会把圆点横向拉成短横线，所以**点改由 HTML 画**（正圆），
+       SVG 只画线与面积。 */
+    h('div', { className: 'relative h-28', 'data-burn-plot': '' },
+      h('svg', { viewBox: '0 0 100 40', preserveAspectRatio: 'none', className: 'h-full w-full', role: 'img', 'aria-label': `燃尽趋势：从 ${coords[0].remaining} 张降到 ${last.remaining} 张`, 'data-burn-svg': '' },
+        h('title', null, '燃尽趋势'),
+        h('path', { d: area, className: 'fill-accent-500/10 stroke-none' }),
+        h('path', { d: line, className: 'fill-none stroke-accent-500', strokeWidth: '1', vectorEffect: 'non-scaling-stroke' }),
+      ),
+      h('span', {
+        className: 'absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent-500',
+        style: { left: '100%', top: `${Math.min(96, Math.max(4, (last.y / 40) * 100))}%` },
+        'aria-hidden': 'true',
+      }),
+      h('span', { className: 'absolute left-0 top-0 text-caption-2-medium tabular-nums text-text-secondary' }, `起点 ${coords[0].remaining}`),
+      h('span', { className: 'absolute right-0 text-caption-2-medium tabular-nums text-text-secondary', style: { top: `${Math.min(96, Math.max(4, (last.y / 40) * 100))}%`, transform: 'translateY(-50%)' } }, `剩 ${last.remaining}`),
     ),
-    h('div', { className: 'flex justify-between text-caption-2-regular text-text-tertiary', 'data-burn-axis': '' },
+    h('div', { className: 'flex justify-between text-caption-2-regular text-text-secondary', 'data-burn-axis': '' },
       h('span', {}, coords[0].day),
       h('span', {}, coords[coords.length - 1].day),
     ),

@@ -1912,7 +1912,9 @@ function installKeyboardActivation() {
                     : tab === 'cases'
                       ? `${(state.tasks ?? []).reduce((sum, task) => sum + (task.caseSummary?.total ?? 0), 0)} 条用例 · 点一行跳回卡片`
                     : tab === 'analytics'
-                      ? '过程指标：通过率 · 返工 · 周期'
+                      /* 这个位置在别的页签给的是数据事实（N 位专家 / N 条需求），效能页以前给的是一串分类名词，
+                         既没有信息量，还会让人以为这页只有通过率/返工/周期（评审 P2-3）。 */
+                      ? `${state.tasks.length} 张卡 · ${state.tasks.filter(task => task.status === 'done').length} 张已完成 · 卡住就看「现在最该看」`
                     : tab === 'settings'
                       ? '改动即时生效，技能与专家保存在 ~/.dsh'
                       : '内部插件市场'),
