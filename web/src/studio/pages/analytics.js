@@ -401,7 +401,7 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
       const focus = []
       const coverage = data.cases?.rate ?? null
       if (alarmHit(coverage, ALARM.coverage)) focus.push({ text: `用例可执行覆盖 ${alarmText(coverage, ALARM.coverage)}（目标 ${ALARM.coverage.target}）`, pane: 'overview', go: '用例缺口' })
-      if (alarmHit(data.rework?.rate, ALARM.rework)) focus.push({ text: `返工率 ${alarmText(data.rework.rate, ALARM.rework)}（目标 ${ALARM.rework.target}）`, pane: 'quality', go: 'AI 质量与返工' })
+      if (alarmHit(data.rework?.rate, ALARM.rework)) focus.push({ text: `返工率 ${alarmText(data.rework.rate, ALARM.rework)}（目标 ${ALARM.rework.target}）`, pane: 'quality', go: 'AI 质量与成本' })
       if (alarmHit(gate.rate, ALARM.gate)) focus.push({ text: `${ALARM.gate.label} ${alarmText(gate.rate, ALARM.gate)}（目标 ${ALARM.gate.target}）`, pane: 'rhythm', go: '交付节奏' })
       if (alarmHit(au.rate, ALARM.automation)) focus.push({ text: `${ALARM.automation.label} ${alarmText(au.rate, ALARM.automation)}（目标 ${ALARM.automation.target}）`, pane: 'overview', go: '自动化率' })
       if (dispatchData.weeks.length > 0 && dispatchData.latest < dispatchData.target) focus.push({ text: `派单周活 ${dispatchData.latest} 张（目标 ≥${dispatchData.target}）`, pane: 'overview', go: '总览 · 派单周活' })
@@ -431,8 +431,8 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
       const tabs = [
         { id: 'overview', label: '总览' },
         { id: 'rhythm', label: '交付节奏' },
-        { id: 'quality', label: 'AI 质量' },
-        { id: 'cost', label: '成本' },
+        /* 成本并进质量（评审建议）：AI 交的东西值不值这份钱，本来就该在同一屏读。 */
+        { id: 'quality', label: 'AI 质量与成本' },
         { id: 'context', label: '上下文' },
       ]
       return h('div', { className: STICKY + ' gap-1 border-b border-separator-border', role: 'group', 'aria-label': '效能分区' },
@@ -660,8 +660,8 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
       ),
     ),
     h('div', { className: SECTION, 'data-analytics-panel': 'quality' },
-      'AI 质量与返工',
-      h('span', { className: HINT }, 'AI 交的东西被验收多少 · 哪些卡来回折腾 · 派单失败与缺陷重开'),
+      'AI 质量与成本',
+      h('span', { className: HINT }, 'AI 交的东西被验收多少 · 哪些卡来回折腾 · 花了多少钱'),
     ),
     h('div', { className: GRID, 'data-analytics-panel': 'quality' },
       h('div', { className: `${PANEL} xl:col-span-4` },
@@ -750,11 +750,11 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
         ),
       ),
     ),
-    h('div', { className: SECTION, 'data-analytics-panel': 'cost' },
+    h('div', { className: SECTION, 'data-analytics-panel': 'quality' },
       '成本',
       h('span', { className: HINT }, '派单花了多少 · 钱是怎么算出来的 · 哪些模型还没配价目'),
     ),
-    h('div', { className: GRID, 'data-analytics-panel': 'cost' },
+    h('div', { className: GRID, 'data-analytics-panel': 'quality' },
       h('div', { className: `${PANEL} xl:col-span-12` },
         h('div', { className: PANEL_HEAD }, 'AI 执行成本', h('span', { className: HINT, style: { marginLeft: 'auto' } }, `${costs?.total ?? 0} 次派单`)),
         h('div', { className: PANEL_BODY },

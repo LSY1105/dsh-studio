@@ -100,7 +100,7 @@
 | 4 | **AI 干完必须留证据**：评论、交接契约、交付物（→ 云盘）、执行记录（含 git 自动采集）、代码改动 diff、项目检查（机器证据）、清单逐项勾 | `tools.js`、`executor.js`、`task-diff.js`、`quality-runner.js`、`handoff.js` | ✅ E2 |
 | 5 | **用真跑出来的用例验收**：4 种执行器（接口 / shell / 数据库 / 浏览器）、三层（单元 / 集成 / 端到端）、同名空壳原地升级、失败自动开缺陷卡、文档改版后标「需复跑」 | `runners.js`、`browser-runner.js`、`db-runner.js`、`shell-runner.js`、`test-plan.js`、`impact.js`、`bugs.js` | ✅ E2（浏览器执行器默认关闭） |
 | 6 | **合并与发布各有独立门禁**：合并看证据（评审 / 用例 / 项目检查 / 代码事实）、结论发 GitLab 提交状态；发布要有人审批、状态不能手改 | `merge-gate.js`、`release-model.js`、`routes/releases.js` | ⚠️ **真 GitLab 拦截效果未验** |
-| 7 | **一眼看到风险与节奏**：工作台 9 类清单、效能 5 个页签（含 5 条产品指标）、燃尽、团队负载、成本与上下文 | `dashboard.js`、`delivery.js`、`intervention.js`、`workload.js`、`usage.js`、`pages/analytics.js` | ✅ E2 + E1 |
+| 7 | **一眼看到风险与节奏**：工作台 9 类清单、效能 4 个页签（含 5 条产品指标；成本并入 AI 质量，2026-12-01 评审）、燃尽、团队负载、成本与上下文 | `dashboard.js`、`delivery.js`、`intervention.js`、`workload.js`、`usage.js`、`pages/analytics.js` | ✅ E2 + E1 |
 | 8 | **交付物按「项目 / 需求 / 类型」归档**：飞书云盘（根 / 项目 / 需求 / 01–07 子目录，同名覆盖、失效自愈），可选 WeKnora 作检索出口 | `doc-sink.js`、`docs-config.js`、`drive-sync.js`、`weknora-sink.js` | ⚠️ WeKnora 真连接待验 |
 | 9 | **单公司内的身份、权限、审计、备份**：LDAP / 本地超管 / 会话落库，只读-成员-管理员三档，破坏性操作要确认词，快照恢复 | `sessions.js`、`users.js`、`access.js`、`audit.js`、`store.js` | ✅ E2 |
 | 10 | **业务方免登录提单与查进度**：三张公开页，限流与转义，不回显他人数据 | `intake-pages.js`、`/intake/*` | ✅ E2 + E1 |

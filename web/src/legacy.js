@@ -585,7 +585,7 @@ html[data-dsh-theme="light"] [class*="rightbarCol"] { background: #fafafa !impor
 [data-analytics-pane="overview"] > [data-analytics-panel]:not([data-analytics-panel="overview"]),
 [data-analytics-pane="rhythm"] > [data-analytics-panel]:not([data-analytics-panel="rhythm"]),
 [data-analytics-pane="quality"] > [data-analytics-panel]:not([data-analytics-panel="quality"]),
-[data-analytics-pane="cost"] > [data-analytics-panel]:not([data-analytics-panel="cost"]),
+
 [data-analytics-pane="context"] > [data-analytics-panel]:not([data-analytics-panel="context"]) { display:none; }
 
 /* 需求「先聊清楚」：对话时只显示对话区与模式切换，表单字段先藏起来。 */
