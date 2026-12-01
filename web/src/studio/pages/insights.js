@@ -96,7 +96,8 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
       onKeyDown: event => {
         if (event.key !== 'Enter' && event.key !== ' ') return
         event.preventDefault()
-        onOpenBoard()
+        /* 键盘触发要和点击落到同一处：以前这里丢了 issue，回车进去是全量看板。 */
+        onOpenBoard(issue === undefined ? undefined : { issue })
       },
     }, h(StatCard, { className: 'h-full', label, value: String(value ?? 0), hint, warn: warn === true }))
   const taskRow = (item) => h(TaskRow, {
@@ -107,22 +108,25 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
   })
   /* 标着「需要人动手的地方」的那排，两个卡住的数字以前不可点 —— 现在能点开对应详情。 */
   const flowCell = (label, value, onOpen) => {
-    const body = [h('div', { className: LABEL }, label),
-      h('div', { className: 'text-title-2-semibold text-text-primary tabular-nums' }, String(value ?? 0))]
-    if (typeof onOpen !== 'function' || Number(value) === 0) return h('div', { className: 'flex min-w-0 flex-col gap-1' }, body)
-    return h('button', { className: 'flex min-w-0 flex-col gap-1 text-left', 'data-flow-link': label, onClick: onOpen }, body)
+    const body = [h('div', { key: 'label', className: LABEL }, label),
+      h('div', { key: 'value', className: 'text-title-2-semibold text-text-primary tabular-nums' }, String(value ?? 0))]
+    /* key 必须给：这 8 个格子是数组子节点，缺 key 会让 React 开发版每渲染一次报 8 条告警
+       （panel-probe 的告警基线就是这么涨上去的）。 */
+    if (typeof onOpen !== 'function' || Number(value) === 0) return h('div', { key: label, className: 'flex min-w-0 flex-col gap-1' }, body)
+    return h('button', { key: label, className: 'flex min-w-0 flex-col gap-1 text-left', 'data-flow-link': label, onClick: onOpen }, body)
   }
   /* 没有内容的区块收成一行：一块 150px 的空面板 × 六七块，首屏全在说「没有」。
      有内容时仍然是完整面板（表格行要空间）。（unslop：首屏每一块都要讲一件事，不拿空白占版面） */
   /* 每类清单后端只给 6 条（首屏放得下），但总数一起下发：
      以前 KPI 写「逾期 12」、下面只列 6 行，剩下 6 张无从得知。
      total 多于 rows 时在块头写「还有 N 张」，并给一个带筛选进看板的入口。 */
-  const block = (title, rows, empty, hint, total) => {
+  const block = (title, rows, empty, hint, total, issue) => {
     const rest = Number(total ?? rows.length) - rows.length
     const more = rest > 0
       ? h('span', { className: 'ml-auto flex items-center gap-2 text-caption-1-regular text-text-secondary', 'data-more-hint': title },
         h('span', null, `还有 ${rest} 张`),
-        onOpenBoard === undefined ? null : h(Button, { variant: 'ghost', size: 'xs', onClick: () => onOpenBoard() }, '去看板'))
+        /* 「还有 N 张」点进去必须带着这个区块自己的筛选，否则等于回到全量看板（2026-12-01 用户报的问题）。 */
+        onOpenBoard === undefined ? null : h(Button, { variant: 'ghost', size: 'xs', onClick: () => onOpenBoard(issue === undefined ? undefined : { issue }) }, '去看板'))
       : null
     return rows.length === 0
       ? h('div', {
@@ -151,9 +155,9 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
       h('div', { className: 'text-caption-1-medium text-text-tertiary' }, '今天要处理'),
       h('div', { className: KPI_GRID },
         kpi('逾期', risks.overdue, '过了期望完成时间还没完成', risks.overdue > 0, 'overdue'),
-        kpi('阻塞', risks.blocked, '挂着阻塞标记等人决策', risks.blocked > 0),
+        kpi('阻塞', risks.blocked, '挂着阻塞标记等人决策', risks.blocked > 0, 'blocked'),
         kpi('停摆', risks.stalled ?? 0, '派单中断、不会自动恢复，要人点「重新派单」', (risks.stalled ?? 0) > 0, 'stalled'),
-        kpi('缺陷超时', risks.slaOverdue, '按 P0-P3 时限算', risks.slaOverdue > 0),
+        kpi('缺陷超时', risks.slaOverdue, '按 P0-P3 时限算', risks.slaOverdue > 0, 'slaOverdue'),
         kpi('准出被拦', risks.gateFailed, '待测试/待验收里过不了准出', risks.gateFailed > 0, 'gateFailed'),
       ),
     ),
@@ -163,7 +167,7 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
         kpi('在办卡', data.scope.open, `共 ${data.scope.tasks} 张`),
         /* 这张卡读的是卡上缓存的 MR 流水线状态（最近一次「从 GitLab 核对」写进来的），
            不是每次刷新都去问 GitLab —— 说清楚，免得 CI 红了却以为面板没反应。 */
-        kpi('流水线失败', risks.pipelineFailed, '以最近一次「从 GitLab 核对」为准', risks.pipelineFailed > 0),
+        kpi('流水线失败', risks.pipelineFailed, '以最近一次「从 GitLab 核对」为准', risks.pipelineFailed > 0, 'pipelineFailed'),
         kpi('集成异常', risks.integrationsBroken, '飞书/GitLab/云盘/隔离 · 以最近一次真实调用为准', risks.integrationsBroken > 0),
         // 强制放行是逃生舱：30 天内用超了就摆在这里，别让它变成默认操作。
         kpi('强制放行', risks.overrideOver ?? 0, `近 30 天 · 上限 ${risks.overrideMax ?? 3} 次`, (risks.overrideOver ?? 0) > 0),
@@ -186,12 +190,12 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
           h(Button, { variant: 'ghost', size: 'sm', onClick: () => onOpenBoard() }, '去看板')),
       ),
     ),
-    block('逾期', (data.list?.overdue ?? []).map(taskRow), '没有逾期的卡。', undefined, data.listTotal?.overdue),
-    block('阻塞', (data.list?.blocked ?? []).map(taskRow), '没有卡在等人决策。', undefined, data.listTotal?.blocked),
-    block('停摆', (data.list?.stalled ?? []).map(taskRow), '没有停摆的卡。', undefined, data.listTotal?.stalled),
-    block('缺陷超时', (data.list?.slaOverdue ?? []).map(taskRow), '缺陷都在时限内。', undefined, data.listTotal?.slaOverdue),
-    block('准出被拦', (data.list?.gateFailed ?? []).map(taskRow), '没有卡被准出规则拦住。', '清单没勾完 / 用例不通过 / 已签过字但被打回', data.listTotal?.gateFailed),
-    block('流水线失败', (data.list?.pipelineFailed ?? []).map(taskRow), '没有 CI 失败的卡。', undefined, data.listTotal?.pipelineFailed),
+    block('逾期', (data.list?.overdue ?? []).map(taskRow), '没有逾期的卡。', undefined, data.listTotal?.overdue, 'overdue'),
+    block('阻塞', (data.list?.blocked ?? []).map(taskRow), '没有卡在等人决策。', undefined, data.listTotal?.blocked, 'blocked'),
+    block('停摆', (data.list?.stalled ?? []).map(taskRow), '没有停摆的卡。', undefined, data.listTotal?.stalled, 'stalled'),
+    block('缺陷超时', (data.list?.slaOverdue ?? []).map(taskRow), '缺陷都在时限内。', undefined, data.listTotal?.slaOverdue, 'slaOverdue'),
+    block('准出被拦', (data.list?.gateFailed ?? []).map(taskRow), '没有卡被准出规则拦住。', '清单没勾完 / 用例不通过 / 已签过字但被打回', data.listTotal?.gateFailed, 'gateFailed'),
+    block('流水线失败', (data.list?.pipelineFailed ?? []).map(taskRow), '没有 CI 失败的卡。', undefined, data.listTotal?.pipelineFailed, 'pipelineFailed'),
     block('需求与版本卡住', [
       ...(data.list?.requirementBlocked ?? []).map(item => h('div', { key: item.id, className: 'flex min-w-0 items-start justify-between gap-4 border-b border-separator-border py-3 last:border-b-0' },
         h('div', { className: 'flex min-w-0 flex-1 flex-col gap-1' },

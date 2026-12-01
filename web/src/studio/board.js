@@ -32,7 +32,9 @@ const COLUMN_OWNER = 'flex-none truncate px-3 pb-2 text-caption-1-regular text-t
 const COLUMN_BODY = 'flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2'
 /* p-4：其余页面左轨在 296（页面 p-4），看板列网格以前是 292，跨页会跳 4px。 */
 const BOARD_ROW = 'flex min-h-0 flex-1 items-stretch gap-2 overflow-x-auto overflow-y-hidden p-4'
-const ISSUE_LABEL = { overdue: '逾期', stalled: '停摆', gateFailed: '准出被拦', noRequirement: '未挂需求', designPending: '设计待评审', bug: '缺陷', blocked: '阻塞' }
+const ISSUE_LABEL = { overdue: '逾期', stalled: '停摆', gateFailed: '准出被拦', noRequirement: '未挂需求', designPending: '设计待评审', bug: '缺陷', blocked: '阻塞', slaOverdue: '缺陷超时', pipelineFailed: '流水线失败' }
+/* 这些筛选只算未完成的卡（工作台的数字也是只算 open，两边必须同口径）。 */
+const DONE_SKIP_ISSUES = new Set(['overdue', 'stalled', 'blocked', 'slaOverdue', 'pipelineFailed', 'bug', 'designPending'])
 const HINT = 'text-caption-1-regular text-text-tertiary'
 const LABEL_ROW = 'flex cursor-pointer items-center gap-1 text-caption-1-regular text-text-secondary'
 const LABEL_ROW_WARN = 'flex cursor-pointer items-center gap-1 text-caption-1-regular text-text-error-primary'
@@ -132,13 +134,17 @@ function Board({ state, onOpen, onMove, onWip, onCreate, initialProject = '', in
     for (const column of state.statuses) map.set(column.id, [])
     for (const task of state.tasks) {
       if (onlyBlocked && !isOpenBlocked(task)) continue
-      if (issueFilter === 'overdue' && !(Number(task.dueAt) > 0 && Number(task.dueAt) < Date.now() && task.status !== 'done')) continue
+      /* 工作台点进来的「问题卡」只算未完成的（done 上的残留标记不算），口径与 dashboard.js 的 open 一致。 */
+      if (task.status === 'done' && DONE_SKIP_ISSUES.has(issueFilter)) continue
+      if (issueFilter === 'overdue' && !(Number(task.dueAt) > 0 && Number(task.dueAt) < Date.now())) continue
       if (issueFilter === 'stalled' && task.stalled !== true) continue
-      if (issueFilter === 'gateFailed' && !(task.gate?.ready === false && task.status !== 'done')) continue
+      if (issueFilter === 'gateFailed' && task.gate?.ready !== false) continue
       if (issueFilter === 'noRequirement' && String(task.requirementId ?? '') !== '') continue
       if (issueFilter === 'designPending' && !(task.design !== null && task.design !== undefined && task.design.status !== 'approved')) continue
       if (issueFilter === 'bug' && task.type !== 'bug') continue
       if (issueFilter === 'blocked' && !isOpenBlocked(task)) continue
+      if (issueFilter === 'slaOverdue' && !(task.type === 'bug' && task.sla?.state === 'overdue')) continue
+      if (issueFilter === 'pipelineFailed' && task.gitlabMR?.pipeline?.status !== 'failed') continue
       if (onlyNoBody && artifactsWithoutBody(task).length === 0) continue
       if (typeFilter !== '' && (task.type ?? 'requirement') !== typeFilter) continue
       if (projectFilter !== '' && task.project !== projectFilter) continue
@@ -169,7 +175,8 @@ function Board({ state, onOpen, onMove, onWip, onCreate, initialProject = '', in
      `Cannot access 're' before initialization`（issue #6，macOS 桌面版首次打开看板）。 */
   const filtering = query !== '' || expertFilter !== '' || typeFilter !== '' || onlyBlocked || onlyNoBody || projectFilter !== '' || iterationFilter !== '' || serviceFilter !== '' || requirementFilter !== '' || issueFilter !== ''
   const boardEmpty = (state.tasks ?? []).length === 0 && filtering === false
-  return h('div', { className: ROOT, 'data-board': '' },
+  /* data-issue-filter 是稳定钩子：探针要能断言「工作台点过来的筛选真的生效了」。 */
+  return h('div', { className: ROOT, 'data-board': '', 'data-issue-filter': issueFilter },
     /* 闸门关掉时要一眼看见：数据来自 /state.gates（服务端算好的按钮态），不是前端猜配置 */
     (() => {
       const gates = state.gates ?? {}

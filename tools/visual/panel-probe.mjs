@@ -335,6 +335,28 @@ try {
   check('① 闸门关闭时看板顶部有提示', (gates?.design?.enabled !== true) === (gateOff !== null), gateOff ?? '(闸门都开着，应该没有提示)')
   await page.screenshot({ path: join(outDir, 'board.png') })
 
+  // ①d 工作台的风险数字点进去必须落到「筛好的看板」（2026-12-01 用户报过：点进去数据没过滤）
+  await clickExact('工作台')
+  await waitText('今天要处理', 8000)
+  const kpiHit = await page.evaluate(() => {
+    const node = document.querySelector('[data-kpi-link="逾期"]')
+    if (node === null) return false
+    node.click()
+    return true
+  })
+  await new Promise(resolve => setTimeout(resolve, 1200))
+  const issueApplied = await page.evaluate(() => document.querySelector('[data-board]')?.getAttribute('data-issue-filter') ?? '')
+  check('①d 工作台「逾期」点进来落到筛好的看板', kpiHit && issueApplied === 'overdue', `data-issue-filter=${issueApplied || '(空)'}`)
+  const clearedHit = await page.evaluate(() => {
+    const btn = [...document.querySelectorAll('[data-board] button')].find(item => String(item.textContent ?? '').trim() === '清除筛选')
+    if (btn === undefined) return false
+    btn.click()
+    return true
+  })
+  await new Promise(resolve => setTimeout(resolve, 900))
+  const issueCleared = await page.evaluate(() => document.querySelector('[data-board]')?.getAttribute('data-issue-filter') ?? '')
+  check('①d 看板「清除筛选」能清掉风险筛选', clearedHit && issueCleared === '', `data-issue-filter=${issueCleared || '(空)'}`)
+  await clickExact('看板')
   // ①b 顶栏运行托盘：1.5 秒轻轮询 /agents，点开能看明细（产品定义 V1 必做第 7 条）
   const tray = await page.evaluate(() => {
     const node = document.querySelector('[data-run-tray]')
