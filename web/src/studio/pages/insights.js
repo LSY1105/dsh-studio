@@ -161,8 +161,10 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
       h('div', { className: 'text-caption-1-medium text-text-tertiary' }, '整体情况'),
       h('div', { className: KPI_GRID },
         kpi('在办卡', data.scope.open, `共 ${data.scope.tasks} 张`),
-        kpi('流水线失败', risks.pipelineFailed, '最近一次 CI 没通过', risks.pipelineFailed > 0),
-        kpi('集成异常', risks.integrationsBroken, '飞书/GitLab/云盘/隔离', risks.integrationsBroken > 0),
+        /* 这张卡读的是卡上缓存的 MR 流水线状态（最近一次「从 GitLab 核对」写进来的），
+           不是每次刷新都去问 GitLab —— 说清楚，免得 CI 红了却以为面板没反应。 */
+        kpi('流水线失败', risks.pipelineFailed, '以最近一次「从 GitLab 核对」为准', risks.pipelineFailed > 0),
+        kpi('集成异常', risks.integrationsBroken, '飞书/GitLab/云盘/隔离 · 以最近一次真实调用为准', risks.integrationsBroken > 0),
         // 强制放行是逃生舱：30 天内用超了就摆在这里，别让它变成默认操作。
         kpi('强制放行', risks.overrideOver ?? 0, `近 30 天 · 上限 ${risks.overrideMax ?? 3} 次`, (risks.overrideOver ?? 0) > 0),
         kpi('AI 在跑', ai.running, `今天派单 ${ai.todayRuns} 次`),
@@ -204,6 +206,6 @@ export function DashboardPage({ state, onOpenTask, onOpenBoard, onOpenCases, onO
         ),
       )),
     ], '需求与版本都还顺。', undefined, Number(data.listTotal?.requirementBlocked ?? 0) + Number(data.listTotal?.releaseBlocked ?? 0)),
-    h('div', { className: HINT }, `统计时间 ${fmtTime(data.at)}，数字随看板变化实时算，不落库。`),
+    h('div', { className: HINT }, `统计时间 ${fmtTime(data.at)}：卡片类数字（逾期/阻塞/停摆/准出/流程）每 15 秒随看板重算，不落库；流水线与集成健康读的是最近一次同步/调用的结果，不主动轮询外部系统。`),
   )
 }
