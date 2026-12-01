@@ -269,7 +269,9 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
     const open = ctxOpen === row.expert
     const expertName = String(row.expertName ?? '').trim()
     const named = expertName !== '' && expertName !== row.expert
+    // 老会话可能没有 session/title：退回「卡 <taskId>」，总比只显示一串模型名强
     const latestTitle = String(row.latestTitle ?? '').trim()
+      || (String(row.latestTaskId ?? '').trim() === '' ? '' : '卡 ' + row.latestTaskId)
     const main = h('div', { onClick: () => void openContext(row.expert), className: CTX_ROW },
       h('div', { style: { flex: 1, minWidth: 0 } },
         h('div', { style: { fontWeight: 600, fontSize: 13 } },
