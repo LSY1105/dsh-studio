@@ -306,7 +306,18 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
     const body = contexts === null ? h('div', { className: HINT }, '正在读会话日志…')
       : contextsError !== null ? h('div', { className: 'text-caption-1-regular text-text-error-primary', 'data-contexts-error': '' }, `读不到会话日志：${contextsError}（这不是「没有数据」，是接口或日志读不出来）`)
         : rows.length === 0 ? h('div', { className: HINT }, '还没有专家会话记录。')
-          : h('div', null, kpis, rows.map(renderContextRow))
+          : h('div', null, kpis, h('div', {
+            className: 'flex min-w-0 items-center gap-3 pb-1 ' + HINT,
+            'data-context-cols': '',
+            'aria-hidden': 'true',
+          },
+            h('span', { style: { flex: 1, minWidth: 0 } }, '专家 · 最近一次会话'),
+            h('span', { style: { width: 130, flexShrink: 0 }, 'data-context-col': 'bar' }, '占用比例'),
+            h('span', { style: { ...CTX_NUM, textAlign: 'right' } }, '峰值'),
+            h('span', { style: { ...CTX_NUM, width: 44, textAlign: 'right' } }, '占用'),
+            h('span', { style: { ...CTX_NUM, textAlign: 'right' } }, '重试'),
+            h('span', { style: { ...CTX_NUM, textAlign: 'right' } }, '工具占比'),
+            h('span', { style: { width: 12 } }, '')), rows.map(renderContextRow))
     return h('div', { className: `${PANEL}`, 'data-analytics-panel': 'context' }, head, h('div', { className: PANEL_BODY }, body))
   }
 
