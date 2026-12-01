@@ -5,6 +5,7 @@
 | 路径 | 是什么 |
 | --- | --- |
 | `experts.json` | 内置 5 位专家（产品 / 架构 / 研发 / 测试 / 运营）的名字、人设 prompt、模型、挂的技能。`promptSource` 标明该 prompt 的来源：`instance` = 在真实实例上跑过，`code` = 取自 `src/host/role-playbooks.js` 的 `DEFAULT_ROLES` |
+| `teams.json` | 内置**专家团**（「交付专家团」：产品澄清 → 架构方案 → 研发实现 → 测试验证）。成员只写**内置专家 id**；落库时按本实例当前名册再过滤一遍，一个成员都对不上的团不建（自建专家 `expert-xxxx` 换台机器就不存在了） |
 | `skills/<name>/SKILL.md` | **76 个真实专家技能**（408 kB，详见文末清单）：既有 dsh-studio 自身的 CI / 部署验证 / 探针取证 / 页面迁移 / 用例编写 / 编号迁移 / worktree 并行，也有四棒的接棒手册与**可迁移方法论**（契约漂移复核、假绿识别、变异负控、签字/收口顺序、写工具静默失效恢复），加上飞书交付物 / GitLab / WeKnora / workspace 分组等集成 |
 
 ## 导入规则（`src/host/seed.js`）
@@ -12,6 +13,7 @@
 1. **按 id / name 匹配**：库里已有同 id 专家、同 name 技能 → **跳过**，不覆盖用户改过的内容；
 2. **只播一次**：导入后写 `state.seed = { applied, at, names }`；`applied` 小于 `seedVersion` 才会再跑，且只补新增项；
 3. **技能落盘**：导入后调一次 `skills.syncAll()`，把 `state.skills` 物化到 `~/.dsh/skills`；
+3b. **专家团也走种子**：按 id 匹配、只补缺的；成员按本实例名册过滤后为空则不建 —— 老实例同样补（`seedMode` 的 skills 档也带团），用户改过的团不会被盖回去；
 4. **不进 `client.js`**：种子只走宿主半边，不影响前端产物大小。
 
 ## 与「导出/导入种子包」的区别

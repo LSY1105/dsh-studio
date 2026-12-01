@@ -29,6 +29,16 @@ export function buildSeedExport(state, options = {}) {
       skills: Array.isArray(item.skills) ? item.skills.slice(0, 20) : [],
       enabled: item.enabled !== false,
     })),
+    /* 专家团：成员只带 id（自建专家 id 换机器就没了，导入时会按当时的名册再过滤）。 */
+    teams: (Array.isArray(config.teams) ? config.teams : []).map(item => ({
+      id: String(item.id ?? ''),
+      name: String(item.name ?? ''),
+      emoji: String(item.emoji ?? ''),
+      description: String(item.description ?? '').slice(0, 600),
+      members: (Array.isArray(item.members) ? item.members : []).map(String).slice(0, 12),
+      lead: String(item.lead ?? ''),
+      enabled: item.enabled !== false,
+    })),
     skills: sanitizeSkills(Array.isArray(state?.skills) ? state.skills : []).map(item => ({
       name: item.name,
       description: item.description,
@@ -62,8 +72,8 @@ export function parseSeedImport(raw) {
   const version = Number(raw.seedVersion ?? 1)
   if (!Number.isFinite(version) || version < 1) return { ok: false, error: 'seedVersion 不合法' }
   if (version > 99) return { ok: false, error: `种子版本 ${version} 太新，先升级插件` }
-  if (!Array.isArray(raw.experts) && !Array.isArray(raw.skills)) return { ok: false, error: '种子里既没有专家也没有技能' }
-  return { ok: true, seed: { seedVersion: version, experts: raw.experts ?? [], skills: raw.skills ?? [] } }
+  if (!Array.isArray(raw.experts) && !Array.isArray(raw.skills) && !Array.isArray(raw.teams)) return { ok: false, error: '种子里既没有专家、技能，也没有专家团' }
+  return { ok: true, seed: { seedVersion: version, experts: raw.experts ?? [], skills: raw.skills ?? [], teams: raw.teams ?? [] } }
 }
 
 /** 应用导入：专家/技能走与内置种子同一条合并逻辑；列负责人与模板按 id 覆盖。 */

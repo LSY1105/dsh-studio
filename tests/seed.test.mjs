@@ -216,3 +216,76 @@ test('沉淀的技能覆盖四个角色位的「通用方法论」（不是只�
     assert.ok(count >= 4, `${role} 类技能至少 4 个，实际 ${count}：${JSON.stringify(groups)}`)
   }
 })
+test('专家团也随种子走：seeds/teams.json 能被读出来，成员都是内置专家', () => {
+  const seed = loadSeedFiles(SEED_DIR)
+  assert.ok(Array.isArray(seed.teams), 'loadSeedFiles 要返回 teams')
+  assert.ok(seed.teams.length >= 1, '至少要有一个内置专家团')
+  const team = seed.teams[0]
+  assert.equal(team.name, '交付专家团')
+  for (const member of team.members) {
+    assert.ok(seed.experts.some(expert => expert.id === member), `成员 ${member} 必须是内置专家（自建专家 id 换台机器就没了）`)
+  }
+  assert.ok(team.members.includes(team.lead), '团长要在成员里')
+  assert.ok(seed.seedVersion >= 4, '带团的那一版种子版本要 >= 4')
+})
+
+test('mergeSeed：缺的团补上、已有的跳过、成员对不上不建', () => {
+  const seedTeams = [{ id: 'delivery', name: '交付专家团', emoji: '👥', description: '演示', members: ['architect', 'qa'], lead: 'architect', enabled: true }]
+  const experts = [{ id: 'architect', name: '架构师' }, { id: 'qa', name: '测试工程师' }]
+  // 空库：补上
+  const first = mergeSeed({ experts, skills: [], teams: [] }, { seedVersion: 4, experts: [], skills: [], teams: seedTeams })
+  assert.equal(first.teams.length, 1)
+  assert.deepEqual(first.teams[0].members, ['architect', 'qa'])
+  assert.equal(first.added, 1)
+  assert.ok(first.seed.names.includes('team:delivery'))
+  // 已有同 id：跳过（不覆盖用户改过的成员）
+  const second = mergeSeed({ experts, skills: [], teams: [{ id: 'delivery', name: '改过的名字', members: ['qa'], lead: 'qa' }] }, { seedVersion: 4, experts: [], skills: [], teams: seedTeams })
+  assert.equal(second.teams.length, 1)
+  assert.equal(second.teams[0].name, '改过的名字', '同名团不能被种子盖回去')
+  // 同名但 id 不同（用户自己在界面上建过「交付专家团」）：按名字判重，不再建第二个
+  const sameName = mergeSeed({ experts, skills: [], teams: [{ id: 'team-abc123', name: '交付专家团', members: ['architect'], lead: 'architect' }] }, { seedVersion: 4, experts: [], skills: [], teams: seedTeams })
+  assert.equal(sameName.teams.length, 1, '同名团不重复建')
+  assert.equal(sameName.teams[0].id, 'team-abc123', '保留用户自己的那个')
+  // 成员一个都对不上（老实例把 qa 换成了自建专家）：不建空团
+  const third = mergeSeed({ experts: [{ id: 'custom-qa', name: '测试' }], skills: [], teams: [] }, { seedVersion: 4, experts: [], skills: [], teams: seedTeams })
+  assert.equal(third.teams.length, 0, '成员全对不上的团不建')
+  // 部分对得上：只留对得上的成员，团长跟着换
+  const fourth = mergeSeed({ experts: [{ id: 'qa', name: '测试工程师' }], skills: [], teams: [] }, { seedVersion: 4, experts: [], skills: [], teams: seedTeams })
+  assert.deepEqual(fourth.teams[0].members, ['qa'])
+  assert.equal(fourth.teams[0].lead, 'qa', '团长不在了要落到剩下的第一个成员')
+})
+
+test('种子包往返：导出带专家团，导入能还原', () => {
+  const exported = buildSeedExport({
+    seed: { applied: 4 },
+    config: {
+      experts: [{ id: 'architect', name: '架构师' }, { id: 'qa', name: '测试工程师' }],
+      teams: [{ id: 'delivery', name: '交付专家团', emoji: '👥', description: '全流程', members: ['architect', 'qa'], lead: 'architect', enabled: true }],
+    },
+    skills: [],
+  })
+  assert.equal(exported.teams.length, 1)
+  assert.equal(exported.teams[0].name, '交付专家团')
+  const parsed = parseSeedImport(exported)
+  assert.equal(parsed.ok, true)
+  const merged = applySeedImport({ experts: exported.experts, skills: [], teams: [], config: {} }, parsed.seed, { mode: 'merge' })
+  assert.equal(merged.teams.length, 1)
+  assert.deepEqual(merged.teams[0].members, ['architect', 'qa'])
+  // 只有专家团的种子包也不再被当成空包拒掉
+  assert.equal(parseSeedImport({ kind: 'dsh-studio-seed', seedVersion: 1, teams: exported.teams }).ok, true)
+})
+test('专家团成员按角色回落到本实例的 id（种子 qa 的哈希 id ↔ 实例里的 qa）', () => {
+  const seed = {
+    seedVersion: 4,
+    experts: [{ id: 'expert-d3c58341', name: '测试工程师', role: 'qa' }, { id: 'architect', name: '架构师', role: 'architect' }],
+    skills: [],
+    teams: [{ id: 'delivery', name: '交付专家团', members: ['architect', 'expert-d3c58341'], lead: 'architect' }],
+  }
+  const merged = mergeSeed({
+    experts: [{ id: 'qa', name: '测试工程师', role: 'qa' }, { id: 'architect', name: '架构师', role: 'architect' }],
+    skills: [],
+    teams: [],
+  }, seed, { skipExperts: true })
+  assert.deepEqual(merged.teams[0].members, ['architect', 'qa'], '按角色映射到本实例的 id')
+  assert.equal(merged.experts.length, 2, 'skipExperts：老库不塞种子专家')
+})
