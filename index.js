@@ -608,7 +608,7 @@ function taskTimeline(task) {
     const next = steps[index + 1]
     const until = next === undefined ? Date.now() : next.at
     const span = Math.max(0, until - step.at)
-    dwell[step.status] = (dwell[step.status] ?? 0) + span
+    if (step.status !== 'done') dwell[step.status] = (dwell[step.status] ?? 0) + span // 终态无停留
     if (next === undefined) continue
     if (rank(next.status) < rank(step.status)) {
       backward += 1
@@ -734,7 +734,7 @@ function buildAnalytics(state, options = {}) {
     throughput.push({ day: `${start.getMonth() + 1}-${String(start.getDate()).padStart(2, '0')}`, from, count })
   }
 
-  const columnDwell = STATUS_IDS.map(status => ({
+  const columnDwell = STATUS_IDS.filter(status => status !== 'done').map(status => ({
     status,
     label: STATUSES.find(entry => entry.id === status)?.label ?? status,
     avgDays: dwellCounts[status] > 0 ? dwellTotals[status] / dwellCounts[status] / DAY : 0,

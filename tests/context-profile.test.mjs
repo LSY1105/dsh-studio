@@ -7,7 +7,7 @@ import { decodeZstdLog, frameLengthAt, frameRanges } from '../src/host/zstd-log.
 import {
   charsToTokens, compactionEvents, condenseEvents, profileSession, sampleTimeline, streamTimings, textChars, userCategoryOf,
 } from '../src/host/context-profile.js'
-import { donutSegments, fmtDuration, fmtTokens } from '../web/src/studio/format.js'
+import { donutSegments, fmtDuration, fmtElapsed, fmtTokens } from '../web/src/studio/format.js'
 
 const hasZstd = typeof zlib.zstdCompressSync === 'function' && typeof zlib.zstdDecompressSync === 'function'
 
@@ -184,6 +184,10 @@ test('format：token / 时长 / 环形分段', () => {
   assert.equal(fmtTokens(908500), '909k')
   assert.equal(fmtTokens(2500000), '2.5M')
   assert.equal(fmtDuration(101), '101ms')
+  // 平均耗时以前写成「2344 秒」；超过 1 分钟要换单位
+  assert.equal(fmtElapsed(2344000), '39 分 4 秒')
+  assert.equal(fmtElapsed(45000), '45 秒')
+  assert.equal(fmtElapsed(90000), '1 分 30 秒')
   assert.equal(fmtDuration(42600), '42.6s')
   assert.equal(fmtDuration(221000), '3m41s')
   // 秒不能是 60：四舍五入要进位到分钟

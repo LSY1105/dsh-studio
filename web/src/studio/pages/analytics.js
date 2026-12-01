@@ -2,7 +2,7 @@
 
 import { client } from '../context.js'
 import { BurnChart, ProgressField } from '../charts.js'
-import { fmtTime } from '../format.js'
+import { fmtElapsed, fmtTime } from '../format.js'
 import { StatCard, ChartCard, BarRow } from '../../boardui/chart-card'
 import { TaskList, TaskRow } from '../../boardui/task-list'
 import { Button, Select } from '../../boardui/index'
@@ -27,8 +27,8 @@ const CTX_CHIP = 'flex min-w-[84px] flex-col gap-1 rounded-lg border border-sepa
 const HINT = 'text-caption-1-regular text-text-secondary'
 /* px-4：面板标题与正文都在 16px 处，分区标题以前贴边，每个分区都错一格左轨。 */
 const SECTION = 'mt-4 flex flex-wrap items-baseline gap-2 border-t border-separator-border px-4 pt-3 text-body-2-medium text-text-secondary'
-const FOOT = 'mt-2 border-t border-neutral-200 pt-2 text-caption-1-regular text-text-secondary dark:border-neutral-600'
-const KV = 'flex items-baseline justify-between gap-3 border-b border-neutral-200 py-1 text-body-2-regular last:border-b-0 dark:border-neutral-700'
+const FOOT = 'mt-2 border-t border-separator-border pt-2 text-caption-1-regular text-text-secondary'
+const KV = 'flex items-baseline justify-between gap-3 border-b border-separator-border py-1 text-body-2-regular last:border-b-0'
 const ROW = 'flex min-w-0 flex-wrap items-center gap-2'
 const GRID = 'grid grid-cols-1 gap-3 xl:grid-cols-12'
 /* 告警线只有这一份：结论条与 KPI 卡的标红以前各写一次（还写得不一致——自动化率只有结论条判、
@@ -148,6 +148,17 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
   if (data === null) return h('div', { className: PAGE + ' text-body-2-regular text-text-tertiary', 'data-analytics-page': '' }, '正在统计…')
 
   const pct = value => `${Math.round((value ?? 0) * 100)}%`
+  /* 一位小数的百分比：3065/3069 = 99.87%，四舍五入成 100% 会让人以为全过（评审 P2-10）。 */
+  const pct1 = value => `${(Number(value ?? 0) * 100).toFixed(1)}%`
+  /* 内置岗位 id → 中文名：名单里没有配置过的专家 id（product / dev…）不该原样露出来。 */
+  const ROLE_LABEL_OF = { product: '产品经理', architect: '架构师', dev: '开发工程师', qa: '测试工程师', ops: '运营工程师' }
+  const expertNameOf = expert => {
+    const known = (state.config.experts ?? []).find(item => item.id === expert)
+    if (known !== undefined) return String(known.name ?? expert)
+    return ROLE_LABEL_OF[expert] ?? expert
+  }
+  /* 条形图里的停留统一用「天」一位小数：混着「1.8 小时 / 1.4 天」时，条长没法比较（评审 P0-1）。 */
+  const fmtDays = days => (Math.round((Number(days) || 0) * 10) / 10).toFixed(1) + ' 天'
   const fmtSpan = value => {
     const days = Number(value) || 0
     if (days <= 0) return '0'
@@ -171,6 +182,9 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
   const maxDwell = Math.max(0.001, ...(data.columns ?? []).map(column => column.avgDays))
   // 面板底部的小注：把每块面板补满（等高栅格里不会被撑出一片空白），顺带给一句「所以呢」
   const slowestColumn = (data.columns ?? []).reduce((best, column) => (best === null || column.avgDays > best.avgDays ? column : best), null)
+  /* 「最慢那一列占全链路多少」：比绝对值更能说明瓶颈（评审 P0-1）。 */
+  const dwellTotal = (data.columns ?? []).reduce((sum, column) => sum + (Number(column.avgDays) || 0), 0)
+  const dwellShare = slowestColumn === null || dwellTotal <= 0 ? 0 : Math.round((slowestColumn.avgDays / dwellTotal) * 100)
   const done14 = (data.throughput ?? []).reduce((sum, point) => sum + point.count, 0)
   /* 柱子是后端按 min(days,14) 出的：标题与日均都得跟柱子的数量走，不能写死 14。 */
   const throughputDays = (data.throughput ?? []).length || Math.min(days, 14)
@@ -323,18 +337,30 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
 
   /* 「返工最多的卡」是质量指标，不是成本：以前它落在「成本」页签里，团队找卡点时没人会去那儿翻。 */
   const renderReworkPanel = () => (
-      h('div', { className: 'xl:col-span-8' },
+      h('div', { className: 'xl:col-span-12' },
         h(TaskList, {
           title: '返工最多的卡',
           aside: `评审打回 ${data.rework.reviewRework} 次 · 测试打回 ${data.rework.testRework} 次`,
           empty: '没有卡倒退过，挺好。',
         },
-          (data.rework.worst ?? []).map(item => h(TaskRow, {
+          /* 三栏：标题 / 打回次数（排名的依据，以前是行里最小的灰字）/ 动作；整行可点，不再让 8 个同样的
+             蓝按钮离标题 1000px（评审 P1-10）。 */
+          (data.rework.worst ?? []).map(item => h('div', {
             key: item.id,
-            title: `${item.code === '' ? '' : `${item.code} `}${item.title}`,
-            hint: `倒退 ${item.backward} 次 · 现在在「${(state.statuses.find(entry => entry.id === item.status) ?? {}).label ?? item.status}」`,
-            action: h(Button, { variant: 'ghost', size: 'sm', onClick: () => onOpenTask(item.id) }, '打开'),
-          })),
+            role: 'button',
+            tabIndex: 0,
+            'data-rework-row': '',
+            /* 保留 data-task-row：探针/无障碍巡检按这个稳定钩子找"一行任务"（换了 DOM 结构也不能丢） */
+            'data-task-row': '',
+            className: 'grid min-w-0 grid-cols-[minmax(0,1fr)_110px_56px] items-center gap-3 border-b border-separator-border py-2 last:border-b-0 hover:bg-background-secondary-default',
+            onClick: () => onOpenTask(item.id),
+            onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenTask(item.id) } },
+          },
+            h('div', { className: 'min-w-0' },
+              h('div', { className: 'truncate text-body-2-medium text-text-primary' }, `${item.code === '' ? '' : `${item.code} `}${item.title}`),
+              h('div', { className: HINT }, `现在在「${(state.statuses.find(entry => entry.id === item.status) ?? {}).label ?? item.status}」`)),
+            h('div', { className: 'text-right text-body-2-medium tabular-nums text-text-primary' }, `打回 ${item.backward} 次`),
+            h(Button, { variant: 'ghost', size: 'xs', onClick: event => { event.stopPropagation(); onOpenTask(item.id) } }, '打开'))),
         ),
       )
   )
@@ -343,7 +369,8 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
     /* 筛选行不吸顶：它和下面的页签行曾经都是 sticky top-0，两层同 z 叠在一起，
        滚动后页签条把两个 Select 完全盖住（点不到）。同一时刻只允许一条吸顶行。 */
     h('div', { className: ROW },
-      h('span', { className: HINT }, `统计口径：最近 ${data.days} 天 · ${data.scope.tasks} 张卡（${data.scope.done} 张已完成）`),
+      // 天数只由右边的区间选择器承担，这里不再重复一遍（评审 P2-10）
+      h('span', { className: HINT }, `统计口径：${data.scope.tasks} 张卡 · ${data.scope.done} 张已完成`),
       project === ''
         ? null
         : h('span', { className: HINT, 'data-analytics-scope': project }, '（全站生效）'),
@@ -369,7 +396,7 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
       if (alarmHit(data.rework?.rate, ALARM.rework)) focus.push({ text: `返工率 ${alarmText(data.rework.rate, ALARM.rework)}（目标 ${ALARM.rework.target}）`, pane: 'quality', go: 'AI 质量与返工' })
       if (alarmHit(gate.rate, ALARM.gate)) focus.push({ text: `${ALARM.gate.label} ${alarmText(gate.rate, ALARM.gate)}（目标 ${ALARM.gate.target}）`, pane: 'rhythm', go: '交付节奏' })
       if (alarmHit(au.rate, ALARM.automation)) focus.push({ text: `${ALARM.automation.label} ${alarmText(au.rate, ALARM.automation)}（目标 ${ALARM.automation.target}）`, pane: 'overview', go: '自动化率' })
-      if (dispatchData.weeks.length > 0 && dispatchData.latest < dispatchData.target) focus.push({ text: `派单周活 ${dispatchData.latest} 张（目标 ≥${dispatchData.target}）`, pane: 'rhythm', go: '交付节奏' })
+      if (dispatchData.weeks.length > 0 && dispatchData.latest < dispatchData.target) focus.push({ text: `派单周活 ${dispatchData.latest} 张（目标 ≥${dispatchData.target}）`, pane: 'overview', go: '总览 · 派单周活' })
       return h('div', {
         'data-analytics-focus': focus.length > 0 ? 'warn' : 'ok',
         className: 'flex min-w-0 flex-wrap items-baseline gap-2 rounded-xl border px-3 py-2 text-body-2-regular '
@@ -379,13 +406,18 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
         h('span', { className: HINT, 'data-analytics-focus-scope': '' }, '（整个区间，不随页签变）'),
         focus.length === 0
           ? h('span', null, '没有触发告警线：验收通过率、返工、覆盖、自动化率、派单周活都在目标区间内。')
-          : h('span', { className: 'flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1' }, focus.map((item, index) => h('button', {
-            key: item.text,
-            className: 'rounded-md px-1 text-left underline decoration-dotted underline-offset-2 hover:bg-status-yellow-background/60',
-            'data-focus-goto': item.pane,
-            'aria-label': `${item.text}，去「${item.go}」看`,
-            onClick: () => { setPane(item.pane); if (pageRef.current !== null && pageRef.current !== undefined) pageRef.current.scrollTop = 0 },
-          }, item.text, h('span', { className: HINT }, ` 去「${item.go}」`), index < focus.length - 1 ? h('span', null, '·') : null))))
+          : h('span', { className: 'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1' }, focus.map((item, index) => h(React.Fragment, { key: item.text },
+            index === 0 ? null : h('span', { className: HINT, 'aria-hidden': 'true' }, '·'),
+            h('button', {
+              /* 以前整颗按钮挂点状下划线：13px 中文上 offset-2 会穿过字身，读起来像删除线（评审 P2-8）。
+                 现在只有右边的去向做成胶囊，hover 才加下划线。 */
+              className: 'flex items-center gap-2 rounded-md px-1 py-0.5 text-left hover:bg-status-yellow-background/40',
+              'data-focus-goto': item.pane,
+              'aria-label': `${item.text}，去「${item.go}」看`,
+              onClick: () => { setPane(item.pane); if (pageRef.current !== null && pageRef.current !== undefined) pageRef.current.scrollTop = 0 },
+            },
+              h('span', null, item.text),
+              h('span', { className: 'shrink-0 rounded-md bg-status-yellow-background px-2 py-0.5 text-caption-2-medium text-status-yellow-text hover:underline hover:underline-offset-[3px]' }, `去「${item.go}」→`))))))
     })(),
     (() => {
       const tabs = [
@@ -479,7 +511,7 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
           ])),
     h('div', { className: `${PANEL}`, 'data-analytics-panel': 'overview' },
       h('div', { className: PANEL_HEAD },
-        '交付节奏',
+        '派单周活与三把尺子',
         h('span', { className: HINT }, 'AI 每周碰到几张卡 · 需求从创建到签字花多久 · 验收第一次就过多少')),
       h('div', { className: PANEL_BODY },
         h('div', { className: FOOT }, `派单周活：本周 ${dispatchData.latest} 张卡有 AI 评论 · 目标 ${dispatchData.target} · 近 8 周均值 ${dispatchData.average.toFixed(1)}${dispatchData.meetsTarget ? '（达标）' : ''}`),
@@ -554,51 +586,68 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
       })(),
     h('div', { className: SECTION, 'data-analytics-panel': 'rhythm' },
       '流程与产能',
-      h('span', { className: HINT }, '完成的卡各花了多久 · 时间都卡在哪一列 · 最近每天完成几张'),
+      h('span', { className: HINT }, '周期与停留按上方区间；产能与燃尽固定近 14 天'),
     ),
     h('div', { className: GRID, 'data-analytics-panel': 'rhythm' },
-      h('div', { className: 'xl:col-span-4', style: { display: 'grid', gap: 12, gridTemplateRows: 'auto 1fr', alignContent: 'stretch' } },
-        h(ChartCard, {
-          title: '周期分布',
-          aside: `${cycleTotal} 张已完成`,
-          hint: cycleTotal === 0 ? '这个区间里还没有完成的卡。' : '',
-          footer: `平均 ${fmtSpan(data.cycle.avgDays)} · 中位 ${fmtSpan(data.cycle.medianDays)} · P90 ${fmtSpan(data.cycle.p90Days)}`,
-        },
-          (data.cycle.buckets ?? []).map(bucket => h(BarRow, {
-            key: bucket.id,
-            label: bucket.label,
-            ratio: bucket.count / peak,
-            display: `${bucket.count}`,
-            title: `${bucket.label}：${bucket.count} 张`,
-          })),
-        ),
-        h('div', { className: PANEL },
-          h('div', { className: PANEL_HEAD }, `近 ${throughputDays} 天完成`, throughputDays < 14 ? h('span', { className: HINT }, `区间选择器当前是 ${days} 天；超过 14 天也只画 14 根柱`) : null),
-          h('div', { className: PANEL_BODY },
-            h('div', { className: 'flex h-20 items-end gap-1 border-b border-separator-border pt-2' },
-              (data.throughput ?? []).map((point, index) => h('div', { key: point.day, className: 'flex h-full flex-1 flex-col items-center justify-end gap-1', title: `${point.day}：完成 ${point.count} 张` },
-                h('div', { className: 'w-[70%] min-h-0.5 rounded-t bg-accent-500/70', style: { height: `${Math.round((point.count / Math.max(1, Math.max(...data.throughput.map(item => item.count)))) * 100)}%` } }),
-                h('span', { className: 'h-3 whitespace-nowrap text-caption-1-regular text-text-tertiary' }, index % 2 === 0 ? point.day : ''),
-              )),
-            ),
-            h('div', { className: FOOT }, `近 ${throughputDays} 天合计 ${done14} 张 · 日均 ${(done14 / Math.max(1, throughputDays)).toFixed(1)} 张 · 空着的日子是没卡完成，不是没数据`),
-          ),
-        ),
+      h(ChartCard, {
+        className: 'xl:col-span-4',
+        title: '周期分布',
+        aside: `${cycleTotal} 张已完成`,
+        hint: cycleTotal === 0 ? '这个区间里还没有完成的卡。' : '',
+        footer: `平均 ${fmtSpan(data.cycle.avgDays)} · 中位 ${fmtSpan(data.cycle.medianDays)} · P90 ${fmtSpan(data.cycle.p90Days)}（90% 的卡在这个天数内完成）`,
+      },
+        (data.cycle.buckets ?? []).map(bucket => h(BarRow, {
+          key: bucket.id,
+          label: bucket.label,
+          ratio: bucket.count / peak,
+          display: `${bucket.count}`,
+          title: `${bucket.label}：${bucket.count} 张`,
+        })),
       ),
-      h('div', { className: 'xl:col-span-8' },
-        h(ChartCard, {
-          title: '每列停留（平均）',
-          aside: slowestColumn === null ? '' : `最慢：${slowestColumn.label} ${fmtSpan(slowestColumn.avgDays)}`,
-          footer: slowestColumn === null ? '还没有数据。' : `最慢的是「${slowestColumn.label}」：平均 ${fmtSpan(slowestColumn.avgDays)}，时间主要压在这一列。`,
-        },
-          (data.columns ?? []).map(column => h(BarRow, {
-            key: column.status,
-            label: column.label,
-            ratio: column.avgDays / maxDwell,
-            display: fmtSpan(column.avgDays),
-            tone: 'warn',
-            title: `${column.label}：平均停留 ${fmtSpan(column.avgDays)} · 当前 ${column.cards} 张`,
-          })),
+      h(ChartCard, {
+        className: 'xl:col-span-4',
+        title: '每列停留（平均）',
+        aside: slowestColumn === null ? '' : `瓶颈：${slowestColumn.label} ${fmtDays(slowestColumn.avgDays)}`,
+        footer: slowestColumn === null
+          ? '还没有数据。'
+          : `瓶颈在「${slowestColumn.label}」：占全链路 ${dwellShare}%，现在这一列有 ${slowestColumn.cards} 张卡`,
+      },
+        (data.columns ?? []).map(column => h(BarRow, {
+          key: column.status,
+          label: column.label,
+          ratio: column.avgDays / maxDwell,
+          display: fmtDays(column.avgDays),
+          tone: 'warn',
+          title: `${column.label}：平均停留 ${fmtSpan(column.avgDays)}（${fmtDays(column.avgDays)}）· 当前 ${column.cards} 张`,
+        })),
+      ),
+      h('div', { className: `${PANEL} xl:col-span-4` },
+        h('div', { className: PANEL_HEAD }, `近 ${throughputDays} 天完成`, h('span', { className: HINT, style: { marginLeft: 'auto' } }, `合计 ${done14} 张`)),
+        h('div', { className: PANEL_BODY },
+          (() => {
+            const points = data.throughput ?? []
+            if (points.length === 0) return h('div', { className: HINT }, '还没有完成的卡。')
+            const maxCount = Math.max(1, ...points.map(item => Number(item.count) || 0))
+            const activeDays = points.filter(item => (Number(item.count) || 0) > 0).length
+            return [
+              /* 0 张的日子不画柱子、也不留 2px 残桩：以前 14 根里 12 根是悬空短横线，像渲染坏了（评审 P1-7）。
+                 非零柱顶直接标张数，纵轴按单日峰值。 */
+              h('div', { key: 'bars', className: 'flex h-24 items-end gap-1 border-b border-separator-border pt-4' },
+                points.map(point => {
+                  const count = Number(point.count) || 0
+                  return h('div', { key: point.day, className: 'flex h-full flex-1 flex-col items-center justify-end', title: `${point.day}：完成 ${count} 张` },
+                    count > 0 ? h('span', { className: 'mb-0.5 text-caption-2-medium tabular-nums text-text-secondary' }, String(count)) : null,
+                    count > 0
+                      ? h('div', { className: 'w-[62%] rounded-t bg-accent-500', style: { height: `calc(${Math.round((count / maxCount) * 100)}% - 18px)` } })
+                      : null)
+                })),
+              h('div', { key: 'axis', className: 'flex justify-between pt-1 text-caption-2-regular text-text-tertiary' },
+                h('span', null, points[0]?.day ?? ''),
+                h('span', null, points[points.length - 1]?.day ?? '')),
+              h('div', { key: 'foot', className: FOOT },
+                `${points.length} 天里 ${activeDays} 天有卡完成 · 合计 ${done14} 张 · 日均 ${(done14 / Math.max(1, throughputDays)).toFixed(1)} 张 · 纵轴按单日峰值 ${maxCount} 张`),
+            ]
+          })(),
         ),
       ),
     ),
@@ -615,34 +664,49 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
             : (quality.experts ?? []).length === 0
               ? h('div', { className: HINT }, '还没有派出过活')
               : h('div', null,
-                (quality.experts ?? []).slice(0, 8).map(item => h('div', { className: KV, key: item.expert },
-                  h('span', {}, `${item.label} · ${item.dispatched} 次`),
-                  h('b', { className: item.reworkRate !== null && item.reworkRate >= 40 ? 'text-text-error-primary' : undefined },
-                    `${item.done}/${item.cards} 完成 · 一次过 ${item.firstPassRate === null ? '—' : item.firstPassRate + '%'}`),
-                )),
+                (quality.experts ?? []).slice(0, 8).map(item => {
+                  /* 红不红跟「屏幕上那个数」同源：一次过 < 50% 才红。以前按 reworkRate >= 40 上色，
+                     而 reworkRate 压根没显示 —— 结果 5 行全红，连 75% 的那行也红（评审 P0-3）。 */
+                  const bad = item.firstPassRate !== null && item.firstPassRate < 50
+                  return h('div', { className: KV, key: item.expert },
+                    h('span', {}, `${expertNameOf(item.expert) || item.label} · ${item.dispatched} 次`),
+                    h('b', { className: bad ? 'text-text-error-primary' : undefined },
+                      `${item.done}/${item.cards} 完成 · 一次过 ${item.firstPassRate === null ? '—' : item.firstPassRate + '%'}${item.reworkRate === null ? '' : ` · 返工 ${item.reworkRate}%`}`))
+                }),
                 h('div', { className: HINT, style: { marginTop: 8 } },
-                  `合计：派单 ${quality.totals.dispatched} 次 · 平均耗时 ${quality.totals.avgMs > 0 ? Math.round(quality.totals.avgMs / 1000) + ' 秒' : '—'} · 返工率 ${quality.totals.reworkRate === null ? '—' : quality.totals.reworkRate + '%'} · AI 失败 ${quality.totals.failures} 次 · 缺陷重开 ${quality.totals.reopens} 次`),
+                  `合计：派单 ${quality.totals.dispatched} 次 · 平均每次 ${fmtElapsed(quality.totals.avgMs)} · 返工率 ${quality.totals.reworkRate === null ? '—' : quality.totals.reworkRate + '%'} · AI 失败 ${quality.totals.failures} 次 · 缺陷重开 ${quality.totals.reopens} 次`),
                 h('div', { className: HINT }, quality.cost?.note ?? ''),
               ),
         ),
       ),
-      h('div', { className: `${PANEL} xl:col-span-4` },
-        h('div', { className: PANEL_HEAD }, 'AI 产出质量'),
+      h('div', { className: `${PANEL} xl:col-span-8` },
+        h('div', { className: PANEL_HEAD }, 'AI 产出质量', h('span', { className: HINT, style: { marginLeft: 'auto' } }, '分母写全，别让人二次推理')),
         h('div', { className: PANEL_BODY },
-          h('div', { className: KV }, h('span', {}, '交付物由专家登记'), h('b', {}, `${data.ai.artifactsAi} / ${data.ai.artifactsTotal}`)),
-          h('div', { className: KV }, h('span', {}, '其中被人验收'), h('b', {}, `${data.ai.accepted}（${pct(data.ai.acceptedRate)}）`)),
-          h('div', { className: KV }, h('span', {}, '缺正文（只有标题）'), h('b', { className: data.ai.emptyBody > 0 ? 'text-text-error-primary' : undefined }, `${data.ai.emptyBody}`)),
-          h('div', { className: KV }, h('span', {}, '写码卡有执行记录'), h('b', {}, `${data.ai.codingTasks}`)),
-          h('div', { className: KV }, h('span', {}, '评审通过 / 要求修改'), h('b', {}, `${data.ai.codingApproved} / ${data.ai.codingChanges}`)),
-          h('div', { className: KV }, h('span', {}, '单测通过'), h('b', {}, `${data.ai.unitPassed}/${data.ai.unitTests}（${pct(data.ai.unitPassRate)}）`)),
-          h('div', { className: KV }, h('span', {}, '已合并'), h('b', {}, `${data.ai.merged}`)),
+          /* 每一行都把「分母/单位」写全：原来 7 行 5 种写法，49 和 0 连分母都没有（评审 P2-10）。 */
+          h('div', { className: KV }, h('span', {}, '交付物由专家登记'), h('b', {}, `${data.ai.artifactsAi} 件 / 共 ${data.ai.artifactsTotal} 件`)),
+          h('div', { className: KV }, h('span', {}, '其中被人验收'), h('b', { className: data.ai.acceptedRate !== null && data.ai.acceptedRate < 0.5 ? 'text-text-error-primary' : undefined }, `${data.ai.accepted} 件（${pct1(data.ai.acceptedRate)}）`)),
+          h('div', { className: KV }, h('span', {}, '缺正文（只有标题）'), h('b', { className: data.ai.emptyBody > 0 ? 'text-text-error-primary' : undefined }, `${data.ai.emptyBody} 件`)),
+          h('div', { className: KV }, h('span', {}, '写码卡有执行记录'), h('b', {}, `${data.ai.codingTasks} 张`)),
+          h('div', { className: KV }, h('span', {}, '评审通过 / 要求修改'), h('b', {}, `${data.ai.codingApproved} 次 / ${data.ai.codingChanges} 次`)),
+          h('div', { className: KV }, h('span', {}, '单测通过'), h('b', { className: data.ai.unitTests > 0 && data.ai.unitPassed < data.ai.unitTests ? 'text-text-error-primary' : undefined }, `${data.ai.unitPassed}/${data.ai.unitTests}（${pct1(data.ai.unitPassRate)}）`)),
+          h('div', { className: KV }, h('span', {}, '已合并'), h('b', {}, `${data.ai.merged} 条 MR`)),
         ),
       ),
       renderReworkPanel(),
     ),
     /* 团队负载与燃尽讲的是「节奏」，不是 AI 质量：跟周期分布、每列停留放一起。 */
     h('div', { className: GRID, 'data-analytics-panel': 'rhythm', 'data-rhythm-load': '' },
-      h('div', { className: `${PANEL} xl:col-span-4` },
+      (loadOpen === 0 && loadOverdue === 0)
+        /* 全 0 时不再铺 8 行空轨道（每行一条 500px 的灰条，占 420px 高）：收成一行 + 入口（评审 P1-2）。 */
+        ? h('div', { className: 'xl:col-span-4' },
+          h('div', { className: PANEL },
+            h('div', { className: PANEL_HEAD }, '团队负载', h('span', { className: HINT, style: { marginLeft: 'auto' } }, `${load?.busy ?? 0} 位在跑`)),
+            h('div', { className: PANEL_BODY },
+              h(EmptyState, {
+                title: `${enabledExperts.length} 位在岗，手上 0 张，没有逾期的`,
+                hint: '卡都在队列里等着派单，或者这个区间没有在办的卡',
+              }))))
+        : h('div', { className: `${PANEL} xl:col-span-4` },
         h('div', { className: PANEL_HEAD }, '团队负载', h('span', { className: HINT, style: { marginLeft: 'auto' } }, `${load?.busy ?? 0} 位在跑`)),
         h('div', { className: PANEL_BODY },
           load === null
@@ -667,8 +731,8 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
             `${enabledExperts.length} 位在岗，手上合计 ${loadOpen} 张${loadOverdue > 0 ? `，其中 ${loadOverdue} 张逾期` : '，没有逾期的'}`),
         ),
       ),
-      h('div', { className: `${PANEL} xl:col-span-4` },
-        h('div', { className: PANEL_HEAD }, '燃尽（近 14 天剩余）', h('span', { className: HINT, style: { marginLeft: 'auto' } }, `现在还剩 ${burn?.now?.remaining ?? 0} 张`)),
+      h('div', { className: `${PANEL} xl:col-span-8` },
+        h('div', { className: PANEL_HEAD }, '燃尽（近 14 天剩余）', h('span', { className: HINT, style: { marginLeft: 'auto' } }, `净减少 ${Math.max(0, (burn?.series ?? []).reduce((acc, point) => Math.max(acc, Number(point.created) - Number(point.remaining)), 0))} 张 · 现在还剩 ${burn?.now?.remaining ?? 0} 张`)),
         h('div', { className: PANEL_BODY },
           h(BurnChart, { series: burn?.series ?? [] }),
           h('div', { className: FOOT },
@@ -683,7 +747,7 @@ export function AnalyticsPage({ state, onOpenTask, onFixPrices }) {
       h('span', { className: HINT }, '派单花了多少 · 钱是怎么算出来的 · 哪些模型还没配价目'),
     ),
     h('div', { className: GRID, 'data-analytics-panel': 'cost' },
-      h('div', { className: `${PANEL} xl:col-span-4` },
+      h('div', { className: `${PANEL} xl:col-span-12` },
         h('div', { className: PANEL_HEAD }, 'AI 执行成本', h('span', { className: HINT, style: { marginLeft: 'auto' } }, `${costs?.total ?? 0} 次派单`)),
         h('div', { className: PANEL_BODY },
           costs?.usage?.totals === null || costs?.usage?.totals === undefined
