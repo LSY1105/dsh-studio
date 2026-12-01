@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { mergeArtifacts } from '../src/host/artifacts.js'
+import { mergeArtifacts, wantsArtifactSync } from '../src/host/artifacts.js'
 
 const rich = { id: 'a1', kind: 'doc', title: '接口说明', ref: 'docs/api.md', content: '# 接口\n详细正文', stage: 'review', status: 'delivered', by: '架构师', at: 1, doc: { token: 't', url: '', name: '', at: 0, error: '' }, docs: {} }
 
@@ -30,4 +30,14 @@ test('旧条目本来就没正文：新清单没提到就按新清单走（不�
   const merged = mergeArtifacts([hollow], [{ id: 'a2', title: '真报告', content: 'x' }])
   assert.equal(merged.length, 1)
   assert.equal(merged[0].title, '真报告')
+})
+test('自动归档开关：显式参数优先，没传时看设置（默认开）', () => {
+  const on = { feishu: { autoSyncArtifacts: true } }
+  const off = { feishu: { autoSyncArtifacts: false } }
+  assert.equal(wantsArtifactSync(on, undefined), true)
+  assert.equal(wantsArtifactSync(off, undefined), false, '关掉开关就不再自动归档（以前这个开关没人读）')
+  assert.equal(wantsArtifactSync(off, true), true, '单次显式要归档仍可强制')
+  assert.equal(wantsArtifactSync(on, false), false, '单次显式跳过')
+  assert.equal(wantsArtifactSync({}, undefined), true, '没配过默认开')
+  assert.equal(wantsArtifactSync({ feishu: {} }, undefined), true)
 })

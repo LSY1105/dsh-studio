@@ -314,6 +314,11 @@ export function BotsPanel({ config, onChanged }) {
         label: '专家登记交付物时自动归档（关掉就只存平台里）',
         onChange: e => setAutoSync(e.target.checked),
       }),
+      /* 这个开关以前只写进配置、全仓库没人读（关掉也照样归档）。现在 studio_task_artifact /
+         studio_requirement_folder 的 sync 默认值就是它，单次参数仍可覆盖。 */
+      h('div', { className: HINT, 'data-auto-sync-hint': '' }, autoSync
+        ? '开：专家用 studio_task_artifact 登记后立刻写一份 .md 到需求文件夹（单次传 sync:false 可跳过）。'
+        : '关：登记只存在平台里，不再自动写云盘（单次传 sync:true 仍可强制归档那一次）。'),
       h('div', { className: ROW },
         h('Button', { variant: 'primary', size: 'sm', disabled: driveBusy, onClick: () => void saveDrive() }, driveBusy ? '保存中…' : '保存'),
         driveNote !== null ? h('div', { className: HINT, role: 'status' }, driveNote) : null,
