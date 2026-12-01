@@ -100,10 +100,15 @@ export async function saveTaskDesign(store, taskId, incoming, by = '人') {
     const task = state.tasks.find(entry => entry.id === String(taskId ?? ''))
     if (task === undefined) throw new Error(`no task ${taskId}`)
     const merged = sanitizeDesign({ ...(task.design ?? {}), ...patch, by: actor, at: Date.now() })
+    /* 打回 = 回到「待评审」（2026-12-01 用户拍板）：架构师看到的是「这份方案还在评审队列里」，
+       而不是停在一个不会再自己变化的「要求修改」。打回理由留在 design.note 与卡历史里。 */
+    const rejected = merged !== null && merged.status === 'changes_requested'
+    if (rejected) merged.status = 'pending'
     if (merged !== null && merged.diff !== null) merged.diffHistory = pushDiffHistory(task.design?.diffHistory ?? [], merged.diff)
     const chosenBefore = String(task.design?.chosenId ?? '')
     design = merged
     task.design = design
+    if (rejected) task.history.push({ at: Date.now(), by: actor, status: task.status, note: `设计评审打回（已退回待评审）：${String(design?.note ?? '').slice(0, 120) || '要求修改'}` })
     // 还原度顺手写进验收清单：验收时不用再回抽屉里找数字。
     if (design !== null && design.diff !== null) task.checklist = applyFidelityItem(task.checklist, design.diff.percent)
     if (design !== null && design.spec !== null) task.checklist = applySpecItem(task.checklist, design.spec)
@@ -115,9 +120,11 @@ export async function saveTaskDesign(store, taskId, incoming, by = '人') {
     /* 设计被退回（或改回未评审），而卡已经越过设计闸门列：把卡退回「设计」列。
        否则研发在等架构定稿、架构在等研发改，两边互相指向（2026-12-01 真机：p18 卡在开发中，
        架构「方案待评审·要求修改」，研发「评审要改」，谁也不动）。 */
-    const pullBack = designPullBack(state.config, { ...task, design })
+    /* 显式打回要退回设计列 —— 即使设计闸门是关着的（闸门关 = 不强制评审，不是"打回了还让它进开发"）。 */
+    const pastDesign = ['dev', 'review', 'test', 'accept', 'done'].includes(String(task.status ?? ''))
+    const pullBack = rejected && pastDesign ? 'design' : designPullBack(state.config, { ...task, design })
     if (pullBack !== '' && pullBack !== task.status) {
-      const label = { pending: '还没评审', changes_requested: '要求修改' }[String(design?.status ?? '')] ?? '没有记录'
+      const label = rejected ? '被打回' : ({ pending: '还没评审', changes_requested: '要求修改' }[String(design?.status ?? '')] ?? '没有记录')
       task.history.push({ at: Date.now(), by: actor, status: pullBack, note: `设计退回：方案${label}，先把方案定案再进开发` })
       task.status = pullBack
     }
