@@ -20,6 +20,22 @@ import { overrideSummary } from './override.js'
 import { requirementProgress } from './requirement-gate.js'
 import { STATUSES } from './domain.js'
 
+/**
+ * 待测试 / 待验收卡的准出摘要（`/state` 下发用）。
+ *
+ * 存在的理由：看板点「准出被拦」跳过来时要按这个筛选，而看板拿到的只是 `/state` 上的卡 ——
+ * 以前它读的是 `task.gate`，`/state` 里根本没有这个字段，于是点进去永远是**空板**。
+ * 口径只在这里算一次：工作台的 `gateFailed` 与看板的「准出被拦」都按 `ready === false`。
+ * 只对这两列算（dashboard 也只数这两列），其余列返回 null，不给 /state 加无谓的体积。
+ */
+export function exitGateSummary(state, task, exitGate) {
+  const status = String(task?.status ?? '')
+  if (status !== 'test' && status !== 'accept') return null
+  const gate = exitGate(state, task)
+  const blockers = Array.isArray(gate?.blockers) ? gate.blockers : []
+  return { ready: blockers.length === 0, blockers: blockers.length, first: String(blockers[0] ?? '').slice(0, 120) }
+}
+
 export function dashboardOf(state, deps = {}) {
   const exitGate = deps.taskExitGate ?? (() => ({ ready: true, blockers: [], warnings: [] }))
   const slaOf = deps.bugSla ?? (() => ({ state: 'ok' }))
@@ -51,11 +67,8 @@ export function dashboardOf(state, deps = {}) {
   const overrideWindow = overrideSummary(state, { since: Date.now() - 30 * 86_400_000, config: state.config })
   const overrideMax = Number(state.config?.limits?.overrideMax) || 3
   const overrideOver = overrideWindow.total > overrideMax ? overrideWindow.total : 0
-  const gateFailed = open.filter(task => {
-    if (task.status !== 'test' && task.status !== 'accept') return false
-    const gate = exitGate(state, task)
-    return gate.blockers.length > 0
-  })
+  /* 只数「待测试 / 待验收」两列；判据与 /state 下发的 exitGate 摘要同源（exitGateSummary）。 */
+  const gateFailed = open.filter(task => exitGateSummary(state, task, exitGate)?.ready === false)
   const pipelineFailed = open.filter(task => task.gitlabMR?.pipeline?.status === 'failed')
 
   const requirementBlocked = state.requirements.filter(item => {

@@ -2504,3 +2504,23 @@ pressure/overflow 触发词、失败不抛、0 token 不写历史、自愈只扫
 
 **测试**：`tests/drive-tree.test.mjs` 换成「有状态的假云盘」桩（同层同名复用这条真规则），新增
 一次建齐 / 老需求只补缺的 / 单个失败不拖垮 / `kindsError` 独立字段四条；`npm test` 923（922 通过 / 1 跳过）。
+
+## 2026-12-02：「准出被拦」点进去是空板
+
+**现象**（用户报）：工作台 KPI 写「准出被拦 7」，点进去看板一张卡都没有。
+
+**根因**：看板的 gateFailed 筛选读 `task.gate?.ready === false`，而 `/state` 从来没下发过 `task.gate`
+（准出只在抽屉里走 `/task/gate` 现算）→ `undefined !== false` → 恒为「不匹配」→ 空板。
+真机对账：8 张待测试/待验收卡里 7 张有 blocker（工作台数字正确），旧筛选命中 0 张。
+
+**改法**：
+- `dashboard.js` 新增 `exitGateSummary(state, task, exitGate)`：只对 `test`/`accept` 两列算
+  `{ ready, blockers, first }`；工作台的 `gateFailed` 也改用它，**数字与筛选同一判据**。
+- `/state`（`index.js` 的 publicState）给这两列下发 `exitGate` 摘要（其余列不下发，省体积）。
+- 看板的问题筛选收进 `web/src/studio/issue-filter.js` 的 `matchesIssue(task, issue)`：
+  以前散在 `byStatus` 里的 if 链就是口径漂移的温床；现在纯函数、可测。
+- `bugSla` 从 index.js 抬到 `src/host/sla.js`（2700 行棘轮；/state、工作台、派单器、效能页共用）。
+
+**验证**：线上台账副本算出 7 张被拦（与工作台数字一致）；`npm test` 926（925 通过 / 1 跳过，本地 + `TZ=UTC`）；
+新增 3 条契约测试（exitGate 只在两列下发且数与工作台一致 / 其余筛选逐条对账 / 看板不再读 `task.gate`）；
+`verify:pages` 56 项通过、`pageerror 0`。

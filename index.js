@@ -60,6 +60,8 @@ import { updateTaskComment, removeTaskComment } from './src/host/comments.js'
 import { deleteProjectFolder, deleteRequirementFolder } from './src/host/drive-sync.js'
 import { publicDocsConfig } from './src/host/doc-sink.js'
 import { writeDocsConfig } from './src/host/docs-config.js'
+import { exitGateSummary } from './src/host/dashboard.js'
+import { bugSla } from './src/host/sla.js'
 import { addAssertedCases, addDraftCases, autoVerifyCoding, buildDashboard, codingVerifyLine, commentTask, configureExecutor, larkJson, ensureReqFolder, larkCliReady, invalidateLarkProbe, larkProbeCache, mutateReqDoc, probeEnv, pullFeishuDoc, requirementGate, requirementMatrix, requirementProgress, requirementRollup, runCommand, runSuite, runTaskCases, saveRequirement, syncArtifact, syncRequirementArtifacts, taskExitGate, updateTask, verifyCodingRecord } from './src/host/executor.js'
 import { configureAuthRoutes, handleAuthRoute } from './src/host/routes/auth.js'
 import { configureExportRoutes, handleExportRoute } from './src/host/routes/exports.js'
@@ -966,6 +968,9 @@ function publicState(store) {
          Array.isArray(undefined) 兜成空数组，于是所有卡的评论数/清单进度恒为 0，
          不报错、不抛异常，只看接口 ok 根本发现不了（issue #10）。 */
       const { comments, checklist, cases, history, ...rest } = task
+      /* 「准出被拦」筛选的判据：看板读的就是这个字段。以前看板读 task.gate（/state 里没有），
+         结果工作台点「准出被拦」跳过去是空板 —— 这里下发真判据，口径与工作台数字同源。 */
+      const exitGate = exitGateSummary(state, task, taskExitGate)
       return {
         ...rest,
         ...publicComments(task),
@@ -980,6 +985,8 @@ function publicState(store) {
         })),
         historyTotal: (history ?? []).length,
         sla: bugSla(task, state.config),
+        // 只在待测试/待验收出现；其余列没有这个键（省体积，也让看板筛选的语义明确）
+        ...(exitGate === null ? {} : { exitGate }),
         /* 停摆：派单印记还在这一列但会话已经不在跑（崩过 / 被中断）。
            这种卡不会自己恢复，也不再被自动派单——以前界面上和「排队中」一模一样，
            2026-11-18 线上一次发现 5 张，最早卡了 8 天。 */
@@ -2118,22 +2125,6 @@ function checkToolAccess(config, operator, toolName, args = null) {
  * 一个功能点有几条验收条件就出几条用例，一条都没有时退化成「主流程」一条。
  */
 /** 缺陷 SLA：按严重级别算应修时限，返回预期、剩余与状态。 */
-function bugSla(task, config) {
-  if (task === null || typeof task !== 'object' || task.type !== 'bug') return null
-  const table = sanitizeSla(config?.sla)
-  const severity = SEVERITIES.includes(task.severity) ? task.severity : 'p2'
-  const hours = table[severity]
-  const dueAt = (Number(task.createdAt) || 0) + hours * 3600 * 1000
-  const closedAt = task.status === 'done' ? (Number(task.updatedAt) || Date.now()) : 0
-  const end = closedAt > 0 ? closedAt : Date.now()
-  const remaining = dueAt - end
-  let state = 'ok'
-  if (closedAt > 0) state = closedAt <= dueAt ? 'met' : 'late'
-  else if (remaining < 0) state = 'overdue'
-  else if (remaining < hours * 3600 * 1000 * 0.25) state = 'due_soon'
-  return { severity, hours, dueAt, closedAt, remaining, state }
-}
-
 /** 每个专家手上还有多少活：在办卡、正在跑、近 7 天完成、逾期缺陷。
  *
  *  实现在 src/host/workload.js（纯汇总，index.js 有 2700 行棘轮）；
