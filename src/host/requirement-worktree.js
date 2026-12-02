@@ -5,7 +5,7 @@
 import { mkdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { worktreeBaseFor } from './dispatch-cwd.js'
+import { worktreeBaseFor, worktreeRepoFor } from './dispatch-cwd.js'
 
 export async function ensureRequirementWorktree({ store, task, config, workProjectOf, serviceOf, runCommandFn, listWorkspaces }) {
   const enabled = String(config?.agents?.isolation ?? 'none') === 'worktree'
@@ -16,10 +16,15 @@ export async function ensureRequirementWorktree({ store, task, config, workProje
   const project = workProjectOf(config, task)
   if (project === undefined) return { skipped: '卡没挂业务项目' }
   const service = serviceOf(config, task)
-  const repo = String(service?.repoPath ?? '').trim() || String(project.repoPath ?? '').trim()
+  /* 与卡级 worktree 同一口径：项目/服务没配本机代码目录时退回兜底工作区，
+     只要它是本地 git 仓库就能隔离——不需要远程仓库。 */
+  const picked = worktreeRepoFor(config, project, service)
+  const repo = picked.repo
   if (repo.length === 0) return { skipped: '项目没配本机代码目录' }
   const probe = await runCommandFn('git', ['-C', repo, 'rev-parse', '--is-inside-work-tree'], 20000)
-  if (!probe.ok) return { skipped: `${repo} 不是 git 仓库`.slice(0, 300) }
+  if (!probe.ok) {
+    return { skipped: (picked.fallback ? `项目与兜底工作区都不是本地 git 仓库（${repo}）` : `${repo} 不是 git 仓库`).slice(0, 300) }
+  }
   /* 已经有同名工作区（老的一卡一 worktree 时代留下的）就复用它：新派单挂进旧文件夹，
      不再新建一个同名文件夹。清理脚本会保证同名只留一个。 */
   const title = project.name !== undefined && String(project.name).trim() !== ''

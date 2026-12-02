@@ -139,7 +139,7 @@ export function AutoDispatchPane({ form, setForm, saveBar }) {
         ['none', '不隔离：所有卡共用一个工作区'],
         ['worktree', '一卡一个 git worktree（推荐给多卡并行）'],
       ]),
-      h('div', { className: HINT }, '开启后，卡要挂在配了「本机代码目录」的项目上，派单时会为它切一条 task/<编号> 分支。'),
+      h('div', { className: HINT }, '开启后，派单时会为卡切一条 task/<编号> 分支：优先用项目/服务配的「本机代码目录」；没配时退回下面的兜底工作区目录（只要它是本地 git 仓库）。**只要本地 git，不需要远程仓库**。'),
       selectOf('工作区分组', 'agentsGrouping', [
         ['card', '一卡一个文件夹：每张卡独立 worktree（默认）'],
         ['requirement', '一个需求一个文件夹：产品/架构/测试共用需求 worktree；同需求多张研发卡并发时仍各自 worktree 隔离'],

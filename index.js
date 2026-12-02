@@ -35,7 +35,7 @@ import { workloadOf } from './src/host/workload.js'
 import { nextCodeForTask } from './src/host/task-code.js'
 import { accessEscapeHatch, accessLevelFor, checkAccess, isCrossSiteRequest, isLoopbackRequest, isReadOnlyPost, needsConfirm, needsLocalSource, trustOutcomeFor } from './src/host/access.js'
 import { Dispatcher, RUN_LOG, attachRunLog, claimDispatchLock, clearAgentFailure, configureDispatcher, noteAgentFailure, parseMentions, runSummary } from './src/host/dispatcher.js'
-import { worktreeBaseFor } from './src/host/dispatch-cwd.js'
+import { worktreeBaseFor, worktreeRepoFor } from './src/host/dispatch-cwd.js'
 import { mirrorCards } from './src/host/bitable.js'
 import { bugSeverityFor } from './src/host/bugs.js'
 import { automationRate } from './src/host/intervention.js'
@@ -1557,12 +1557,18 @@ async function ensureWorktree(store, task, config) {
   const project = workProjectOf(config, task)
   if (project === undefined) return { skipped: '卡没挂业务项目' }
   const service = serviceOf(config, task)
-  const repo = String(service?.repoPath ?? '').trim() || String(project.repoPath ?? '').trim()
+  /* 没配「本机代码目录」时退回兜底工作区（默认 ~/dsh-workspace）：只要它是本地 git 仓库，
+     就能做 worktree 隔离，**不需要远程 GitLab 仓库**。不是 git 仓库时下面 probe 会带原因跳过。 */
+  const picked = worktreeRepoFor(config, project, service), repo = picked.repo
   if (repo.length === 0) {
     return { skipped: service === undefined ? `项目「${project.name}」没配本机代码目录` : `服务「${service.name}」没配本机代码目录` }
   }
   const probe = await runCommand('git', ['-C', repo, 'rev-parse', '--is-inside-work-tree'], 20000)
-  if (!probe.ok) return { skipped: `${repo} 不是 git 仓库（${(probe.stderr || '').trim().split('\n')[0] ?? ''}）`.slice(0, 300) }
+  if (!probe.ok) {
+    /* 兜底工作区不是 git 仓库时把话说清楚：只需要本地 git，不需要远程仓库。 */
+    const tail = picked.fallback ? `项目和兜底工作区都不是本地 git 仓库（${repo}）：把「本机代码目录」指到一个本地 git 仓库即可，不需要远程仓库` : `${repo} 不是 git 仓库（${(probe.stderr || '').trim().split('\n')[0] ?? ''}）`
+    return { skipped: tail.slice(0, 300) }
+  }
   const existing = task?.worktree
   if (existing !== undefined && existing !== null && existing.shared !== true && String(existing.path ?? '').length > 0) {
     const alive = await runCommand('git', ['-C', repo, 'worktree', 'list', '--porcelain'], 20000)
@@ -1596,6 +1602,8 @@ async function ensureWorktree(store, task, config) {
   markHealth('worktree', 'ok')
   const info = {
     path, branch, repo, base,
+    /* 兜底工作区（项目没配本机代码目录）也标出来：抽屉/提示能说清「这个 worktree 是从哪来的」。 */
+    fallback: picked.fallback === true,
     service: String(service?.id ?? ''),
     serviceName: String(service?.name ?? project.name ?? ''),
     at: Date.now(),

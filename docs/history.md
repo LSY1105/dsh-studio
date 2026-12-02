@@ -2555,3 +2555,16 @@ pressure/overflow 触发词、失败不抛、0 token 不写历史、自愈只扫
 
 **验证**：`tests/role-playbooks.test.mjs` 改为断言「三张卡都不串依赖」；`npm test` 932 通过 / 1 跳过；
 `dispatch-order` 的依赖/顺序用例不受影响（显式依赖仍然拦）。
+
+## 2026-12-02：没配远程仓库也能用本地 git 做 worktree 隔离
+
+**用户诉求**：未配置远程 GitLab 仓库时，用本地 git 也应该能做 worktree 隔离。
+
+**改法**：`dispatch-cwd.js` 新增 `worktreeRepoFor(config, project, service)`：
+服务/项目配了「本机代码目录」就用它；都没配时退回**兜底工作区**（`agents.workspaceDir`，默认
+`~/dsh-workspace`）——只要那个目录本身是本地 git 仓库，就能直接 `git worktree`（卡级与需求共享
+worktree 两条路径都接上）；不是 git 仓库才跳过，并把原因写清楚（「只需要本地 git，不需要远程仓库」）。
+worktree 记录多一个 `fallback: true`，能看出它是从兜底工作区切的。
+
+**验证**：`tests/dispatch-cwd.test.mjs` 新增 `worktreeRepoFor` 用例（服务优先 / 项目兜底 / 无配置
+退默认目录）；`npm test` 933 通过 / 1 跳过；`verify:pages` 59 项。
