@@ -123,7 +123,7 @@ test('拆卡闸门：显式关掉 requireAcceptance 时允许拆（存量需求�
   const result = await splitRequirement(store, { id: 'req-1' }, async (_store, input) => ({ id: 't-1', ...input }))
   assert.equal(result.created.length, 1)
 })
-test('issue #225：拆卡按功能点顺序写 order，并把后一张挂在前一张上', async () => {
+test('issue #225 + 2026-12-02：拆卡按功能点顺序写 order，默认不串依赖（并行派）', async () => {
   const requirement = {
     ...baseRequirement([{ id: 'a1', text: '能拉到' }]),
     status: 'active',
@@ -142,7 +142,6 @@ test('issue #225：拆卡按功能点顺序写 order，并把后一张挂在前�
   })
   assert.equal(seen.length, 3)
   assert.deepEqual(seen.map(item => item.order), [0, 1, 2], 'order 按功能点顺序递增')
-  assert.deepEqual(seen[0].dependsOn ?? [], [], '第一张没有前置')
-  assert.deepEqual(seen[1].dependsOn, ['t-p1'], 'p2 等 p1')
-  assert.deepEqual(seen[2].dependsOn, ['t-p2'], 'p3 等 p2')
+  /* 以前 p2 自动挂 p1 当依赖 → 一条需求只能串行跑；现在默认并行，有先后契约再由人在卡上写 dependsOn。 */
+  assert.deepEqual(seen.map(item => item.dependsOn ?? []), [[], [], []], '默认不串依赖，并发槽位才用得上')
 })
