@@ -51,7 +51,12 @@ const state = {
   config: { ...defaultConfig(), roles: ['product', 'architect', 'dev', 'qa', 'ops', 'finance'] },
   tasks: [
     { ...baseTask, id: 't-1', code: 'DEV-1', title: '库存预占与超时释放', status: 'dev' },
-    { ...baseTask, id: 't-2', code: 'DEV-2', title: '支付回调重试', status: 'test' },
+    { ...baseTask, id: 't-2', code: 'TEST-0', title: '支付回调重试（准出能过）', status: 'test', exitGate: { ready: true, blockers: 0, first: '' } },
+    /* 这一组专盯「准出被拦」筛选：/state 给待测试/待验收卡下发 exitGate 摘要，
+       看板按它筛。以前看板读不存在的 task.gate，点 KPI 进去是空板（2026-12-02 真机）。 */
+    { ...baseTask, id: 't-g1', code: 'TEST-1', title: '准出被拦：清单没勾完', status: 'test', exitGate: { ready: false, blockers: 2, first: '验收清单还有 2 项没勾' } },
+    { ...baseTask, id: 't-g2', code: 'TEST-2', title: '准出被拦：用例不通过', status: 'accept', exitGate: { ready: false, blockers: 1, first: '1 条用例不通过' } },
+    { ...baseTask, id: 't-g3', code: 'TEST-3', title: '准出能过：不该出现在筛选里', status: 'accept', exitGate: { ready: true, blockers: 0, first: '' } },
   ],
   requirements: [],
   releases: [],
@@ -81,10 +86,15 @@ const dashboardBody = {
   dashboard: {
     at: Date.now(),
     scope: { tasks: 5, open: 5 },
-    risks: { overdue: 0, blocked: 0, stalled: 0, slaOverdue: 0, gateFailed: 4, pipelineFailed: 0, integrationsBroken: 1, overrideOver: 0, overrideMax: 3, requirementBlocked: 0, releaseBlocked: 0 },
-    flow: { review: 1, test: 1, accept: 3, doneToday: 0, doneWeek: 2 },
+    risks: { overdue: 0, blocked: 0, stalled: 0, slaOverdue: 0, gateFailed: 2, pipelineFailed: 0, integrationsBroken: 1, overrideOver: 0, overrideMax: 3, requirementBlocked: 0, releaseBlocked: 0 },
+    flow: { review: 1, test: 3, accept: 2, doneToday: 0, doneWeek: 2 },
     ai: { running: 0, todayRuns: 0 },
-    list: { overdue: [], blocked: [], stalled: [], slaOverdue: [], gateFailed: [], pipelineFailed: [], requirementBlocked: [], releaseBlocked: [] },
+    list: {
+      overdue: [], blocked: [], stalled: [], slaOverdue: [], pipelineFailed: [], requirementBlocked: [], releaseBlocked: [],
+      /* 清单留空：工作台布局检查（空态不被裁掉）是按「全空」量的；
+         「准出被拦」筛选走的是 /state 的 exitGate，与这个清单无关。 */
+      gateFailed: [],
+    },
   },
 }
 
@@ -222,6 +232,36 @@ try {
     check(`「${label}」没有可聚焦却被 aria-hidden 的节点`, trapped === 0, String(trapped))
     await page.screenshot({ path: join(outDir, `${label}.png`) })
   }
+
+  /* ⑦ 工作台「准出被拦」→ 看板：必须是**筛好的**看板（2026-12-02 真机点进去是空板）。
+     以前看板筛选读 `task.gate`，而 /state 从不下发这个字段 —— 夹具里给两张被拦、一张能过，
+     只有按 /state 的 exitGate 摘要筛，才会正好剩下两张。 */
+  await page.evaluate(() => {
+    [...document.querySelectorAll('[data-dsh-studio] [data-head-tabs] [role="tab"]')]
+      .find(node => (node.textContent || '').trim() === '工作台')?.click()
+  })
+  await sleep(800)
+  const kpiClicked = await page.evaluate(() => {
+    const node = document.querySelector('[data-dsh-studio] [data-kpi-link="准出被拦"]')
+    if (node === null) return false
+    node.click()
+    return true
+  })
+  await sleep(900)
+  const gateBoard = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('[data-dsh-studio] [data-board-column] [data-kanban-card]')]
+    return {
+      count: cards.length,
+      labels: cards.map(card => card.getAttribute('aria-label') ?? ''),
+      selected: [...document.querySelectorAll('[data-dsh-studio] [data-head-tabs] [role="tab"]')]
+        .filter(node => (node.getAttribute('aria-selected') || node.getAttribute('aria-pressed')) === 'true')
+        .map(node => (node.textContent || '').trim()),
+    }
+  })
+  const labelHas = code => gateBoard.labels.some(label => label.includes(code))
+  check('工作台「准出被拦」点进去落到看板', kpiClicked === true && gateBoard.selected.includes('看板'), `kpi=${kpiClicked} tabs=${gateBoard.selected.join(',')}`)
+  check('「准出被拦」筛出来的正好是被拦的卡（不是空板，也不是全量）', gateBoard.count === 2 && labelHas('TEST-1') && labelHas('TEST-2') && !labelHas('TEST-3'), `cards=${gateBoard.count} ${gateBoard.labels.join(' | ').slice(0, 160)}`)
+  await page.screenshot({ path: join(outDir, '准出被拦-看板.png') })
 
   /* 设置 → 列的负责人：角色位候选必须按 config.roles 出（issue #150）。
      以前 buildRoster 写死 product/architect/dev/qa，运营与自定义岗位在面板里根本选不到——
