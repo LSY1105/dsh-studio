@@ -2,7 +2,7 @@
 //
 // 目录形状见 drive-folders.js：根 → 项目 → 需求 → 按类型分类的产物子文件夹。
 // 每个目录都是「先列同层同名、有就复用，没有才建」——重复建会让同一个东西出现两份目录。
-import { artifactFolderName, findFolder, projectFolderName, requirementFolderNameOf } from './drive-folders.js'
+import { ARTIFACT_FOLDER_LIST, artifactFolderName, findFolder, projectFolderName, requirementFolderNameOf } from './drive-folders.js'
 
 const itemsOf = data => data?.items ?? data?.files ?? []
 
@@ -51,14 +51,14 @@ export async function ensureProjectFolder(store, requirement, larkJson) {
   return { ...folder, project }
 }
 
-/** 需求文件夹（建在项目文件夹下面）。已建过就直接返回缓存的。 */
+/** 需求文件夹（建在项目文件夹下面）。已建过就直接返回缓存的；两种情况都把 01–07 子目录补齐。 */
 export async function ensureRequirementFolder(store, requirementId, larkJson) {
   needLark(larkJson, 'ensureRequirementFolder')
   const state = store.snapshot()
   const requirement = state.requirements.find(item => item.id === requirementId)
   if (requirement === undefined) throw new Error(`no requirement ${requirementId}`)
   const current = requirement.folder ?? {}
-  if (String(current.token ?? '').trim().length > 0) return current
+  if (String(current.token ?? '').trim().length > 0) return backfillKindFolders(store, requirementId, larkJson)
   const projectFolder = await ensureProjectFolder(store, requirement, larkJson)
   const parent = String(projectFolder.token ?? '').trim()
   if (parent === '') throw new Error(projectFolder.error ?? '项目文件夹没建好')
@@ -88,7 +88,89 @@ export async function ensureRequirementFolder(store, requirementId, larkJson) {
     const target = draft.requirements.find(item => item.id === requirementId)
     if (target !== undefined) target.folder = folder
   })
-  return folder
+  return backfillKindFolders(store, requirementId, larkJson)
+}
+
+/**
+ * 建齐 01–07 子目录后返回最新的 folder 记录（含 kinds）。
+ *
+ * 子目录建失败**不能让需求文件夹本身失败**：文件夹已经可用，产物归档还得继续；
+ * 原因写进 folder.kindsError，下一次调用（或人在面板点一次「建文件夹」）会重试缺的那些。
+ */
+async function backfillKindFolders(store, requirementId, larkJson) {
+  try {
+    await ensureAllKindFolders(store, requirementId, larkJson)
+  } catch (error) {
+    const message = String(error?.message ?? error).slice(0, 300)
+    await store.mutate(draft => {
+      const target = draft.requirements.find(item => item.id === requirementId)
+      if (target !== undefined) target.folder = { ...(target.folder ?? {}), kindsError: message }
+    })
+  }
+  return store.snapshot().requirements.find(item => item.id === requirementId)?.folder ?? {}
+}
+
+/**
+ * 需求文件夹下的全部子目录（01 需求文档 … 07 其它）一次建齐；只补缺的，已缓存的直接跳过。
+ *
+ * 以前子目录是「有哪种交付物才建哪个」——于是真机上一条需求下只有 01/02/04/07，
+ * 编号是断的。这里把缺的都补上：先按名字在同一层复用（不会重复建），再缓存进
+ * requirement.folder.kinds。单个子目录失败不抛：记进 kindsError，其余照建。
+ */
+export async function ensureAllKindFolders(store, requirementId, larkJson) {
+  needLark(larkJson, 'ensureAllKindFolders')
+  const state = store.snapshot()
+  const requirement = state.requirements.find(item => item.id === requirementId)
+  if (requirement === undefined) throw new Error(`no requirement ${requirementId}`)
+  const folder = requirement.folder ?? {}
+  const parent = String(folder.token ?? '').trim()
+  if (parent === '') throw new Error('需求文件夹还没建好，先建一次文件夹')
+  const cached = folder.kinds ?? {}
+  const missing = ARTIFACT_FOLDER_LIST.filter(name => String(cached[name]?.token ?? '').trim() === '')
+  const report = { ok: true, names: [...ARTIFACT_FOLDER_LIST], created: [], reused: [], errors: [], skipped: ARTIFACT_FOLDER_LIST.length - missing.length }
+  if (missing.length === 0) return report
+  const saved = {}
+  const remember = () => {
+    const kindsError = report.errors.length === 0 ? '' : report.errors.map(item => `${item.name}：${item.error}`).join('；').slice(0, 300)
+    return store.mutate(draft => {
+      const target = draft.requirements.find(item => item.id === requirementId)
+      if (target === undefined) return
+      target.folder = { ...(target.folder ?? {}), kinds: { ...(target.folder?.kinds ?? {}), ...saved }, kindsError }
+    })
+  }
+  const listed = await larkJson(driveArgs(parent), 45000)
+  if (!listed.ok) {
+    report.ok = false
+    report.errors.push({ name: '*', error: String(listed.error ?? '列目录失败').slice(0, 300) })
+    await remember()
+    return report
+  }
+  const items = itemsOf(listed.data)
+  for (const name of missing) {
+    /* 不用 for...of + await 串行发建目录请求：飞书并发建同层目录会互相干扰（1061045 resource contention），
+       而这里最多 7 个，串行多花一两秒换确定性。 */
+    const existing = findFolder(items, name)
+    if (existing !== undefined) {
+      const token = String(existing.token ?? '').trim()
+      if (token !== '') {
+        saved[name] = { token, url: String(existing.url ?? ''), name, at: Date.now() }
+        report.reused.push(name)
+        continue
+      }
+    }
+    const created = await larkJson(['drive', '+create-folder', '--folder-token', parent, '--name', name], 45000)
+    const token = created.ok ? String(created.data.folder_token ?? '').trim() : ''
+    if (!created.ok || token === '') {
+      report.ok = false
+      report.errors.push({ name, error: String(created.ok ? '云盘没返回 folder_token' : created.error ?? '建目录失败').slice(0, 300) })
+      continue
+    }
+    saved[name] = { token, url: String(created.data.url ?? ''), name, at: Date.now() }
+    report.created.push(name)
+    items.push({ name, token, type: 'folder' })
+  }
+  await remember()
+  return report
 }
 
 /** 需求文件夹里按产物类型分的子目录（01 需求文档 / 02 设计文档 …），按需创建并缓存。 */

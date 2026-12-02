@@ -11,6 +11,7 @@ import {
 } from './executor.js'
 import { accessAdmins, withAdminFallback } from './access.js'
 import { wantsArtifactSync } from './artifacts.js'
+import { kindFolderLine } from './drive-folders.js'
 import { parseMentions, resolveMentionTarget, runSummary } from './dispatcher.js'
 import { publishNoteMentions } from './mention-note.js'
 import { mineSkillFromCard } from './skill-mine.js'
@@ -604,7 +605,7 @@ export function registerTools(ctx, store) {
 
   register(defineStudioTool({
     name: 'studio_requirement_folder',
-    description: 'Create (or reuse) the Feishu Drive folder of a requirement and optionally sync every deliverable under it into that folder as Markdown documents.',
+    description: 'Create (or reuse) the Feishu Drive folder of a requirement and make sure all artifact subfolders 01–07 exist (missing ones are created, so the numbering never has gaps); optionally sync every deliverable under it into those subfolders as Markdown documents.',
     parameters: {
       id: { type: 'string', required: true, description: '需求 id 或编号（REQ-2026-001）。' },
       sync: { type: 'boolean', description: '是否顺便把所有交付物写进这个文件夹（不传时按设置里的自动归档开关，默认开）。' },
@@ -618,7 +619,7 @@ export function registerTools(ctx, store) {
       if (String(folder.token ?? '').length === 0) {
         return `建文件夹失败：${folder.error ?? '未知原因'}`
       }
-      const lines = [`需求 ${requirement.code} 的云盘文件夹：${folder.name}`, folder.url]
+      const lines = [`需求 ${requirement.code} 的云盘文件夹：${folder.name}`, folder.url, kindFolderLine(folder)]
       if (wantsArtifactSync(state.config, args.sync)) {
         const report = await syncRequirementArtifacts(store, requirement.id)
         lines.push(`交付物归档：共 ${report.total} 件，成功 ${report.written} 件，失败 ${report.failed} 件。`)
