@@ -458,6 +458,12 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
                 doc: { kind: 'prd', title: `${form.title} PRD`, version: 'v1.0', content: form.description },
               })
             } catch (cause) { docNote = '；PRD 草稿没建成：' + (cause instanceof Error ? cause.message : String(cause)) }
+            /* PRD 草稿建成后**自动提交评审**（2026-12-02 用户：生成草稿后停在「还没提交评审」，
+               还得自己找按钮点一次）。提交后需求落到「待评审」，评审人点通过就会自动拆卡。 */
+            try {
+              await api('/requirement/review', { id: payload.requirement.id, decision: 'submit', note: 'PRD 草稿由「先聊清楚」生成，自动提交评审', by: currentUser(), operator: currentUser() })
+              docNote += '；已自动提交评审（待评审）'
+            } catch (cause) { docNote += '；自动提交评审失败：' + (cause instanceof Error ? cause.message : String(cause)) }
           }
           fromChatRef.current = false
           setForm(null)
@@ -505,8 +511,12 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
         setReviewNote(null)
         try {
           const json = await api('/requirement/review', { id: current.id, decision, note: note ?? '', by: currentUser(), operator: currentUser() })
-          setReviewNote(`已${decision === 'approve' ? '通过' : decision === 'reject' ? '打回' : '提交'}评审：${REVIEW_LABEL[json.review?.status] ?? ''}`)
-          if (typeof onChanged === 'function') onChanged()
+          const created = Array.isArray(json.split?.created) ? json.split.created : []
+          const splitText = created.length > 0
+            ? `；已自动建 ${created.length} 张卡（${created.slice(0, 4).map(item => item.code || item.id).join('、')}${created.length > 4 ? ' 等' : ''}）`
+            : (String(json.splitSkipped ?? '') === '' ? '' : `；没自动建卡：${json.splitSkipped}`)
+          setReviewNote(`已${decision === 'approve' ? '通过' : decision === 'reject' ? '打回' : '提交'}评审：${REVIEW_LABEL[json.review?.status] ?? ''}${splitText}`)
+          if (typeof onChanged === 'function') await onChanged()
         } catch (err) {
           setReviewNote(err.message)
         } finally {
@@ -1131,12 +1141,18 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
                 h('span', { className: HINT }, '被依赖的需求没交付，这条需求的准出会被拦'),
               ),
               h('div', { className: ROW, style: { flexWrap: 'wrap', gap: 12 } },
-                requirements.filter(item => item.id !== current.id).map(item => h('label', { key: item.id, className: 'flex items-start gap-2 border-b border-separator-border py-2 last:border-b-0' },
-                  h(CheckField, { checked: reqDeps.includes(item.id),
-                    onChange: event => setReqDeps(done => event.target.checked ? [...done, item.id] : done.filter(id => id !== item.id)),
-                  }),
-                  h('span', { className: 'text-body-2-regular text-text-primary' }, `${item.code || item.id} ${item.title}（${REQ_STATUS_LABEL[item.status] ?? item.status}）`),
-                )),
+                requirements.filter(item => item.id !== current.id).map(item => h(CheckField, {
+                  key: item.id,
+                  'data-dep-check': item.id,
+                  checked: reqDeps.includes(item.id),
+                  /* 文字交给 CheckField 自己渲染（它内部有 <label>）。以前这里外面又套了一层
+                     <label> —— 嵌套 label 会让点击触发两次 toggle（勾上又弹回），
+                     而且两个 label 抢同一次点击，行为不确定。 */
+                  onChange: event => {
+                    const next = event?.target?.checked === true
+                    setReqDeps(done => next ? [...done, item.id] : done.filter(id => id !== item.id))
+                  },
+                }, `${item.code || item.id} ${item.title}（${REQ_STATUS_LABEL[item.status] ?? item.status}）`)),
                 requirements.length <= 1 ? h('span', { className: HINT }, '只有这一条需求，暂时没有可依赖的对象。') : null,
               ),
               h('div', { className: ROW },
@@ -1371,11 +1387,11 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
           ),
           h('div', { className: ROW, style: { gap: 8, alignItems: 'center', marginBottom: 8 } },
             h(Button, { variant: 'secondary', size: 'sm', disabled: impactBusy || currentForDeps === null, onClick: () => void loadImpact() }, impactBusy ? '计算中…' : '算一下影响面'),
-            impact === null
+            impact === null || impact.summary === undefined || impact.summary === null
               ? h('span', { className: HINT }, '还没算过')
-              : h('span', { className: HINT }, `卡 ${impact.summary.cards} · 用例 ${impact.summary.cases}（能自动跑 ${impact.summary.runnable}）· 失败 ${impact.summary.failing}${impact.summary.staleCases > 0 ? ` · 需复跑 ${impact.summary.staleCases}` : ''}`),
+              : h('span', { className: HINT }, `卡 ${impact.summary.cards ?? 0} · 用例 ${impact.summary.cases ?? 0}（能自动跑 ${impact.summary.runnable ?? 0}）· 失败 ${impact.summary.failing ?? 0}${(impact.summary.staleCases ?? 0) > 0 ? ` · 需复跑 ${impact.summary.staleCases}` : ''}`),
           ),
-          impact === null || impact.cards.length === 0
+          impact === null || impact.summary === undefined || impact.summary === null || (impact.cards ?? []).length === 0
             ? null
             : h('div', { className: 'flex max-h-40 flex-col gap-2 overflow-auto' },
               impact.cards.slice(0, 12).map(item => h('div', { key: item.id, className: 'flex min-w-0 items-center gap-2 border-b border-separator-border py-2 last:border-b-0' },
@@ -1395,7 +1411,7 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
                 h('span', { className: C2 }, `读不到功能点：${matrixState.error}`),
                 h(Button, { variant: 'secondary', size: 'sm', onClick: () => void loadMatrix(current.id) }, '重试'),
                 h('span', { className: HINT }, '这不是「没有功能点」—— 先别急着加新的'))
-              : matrix === null
+              : matrix === null || matrix === undefined || matrix.summary === undefined || matrix.summary === null
                 ? h('div', { className: HINT, style: { padding: '8px 0' }, 'data-matrix-empty': '' }, '还没有功能点。点「＋ 加功能点」把需求拆成可交付、可验证的条目。')
                 : h('div', { className: 'mt-2 flex min-w-0 flex-col gap-2' },
               h('div', { className: 'text-caption-1-regular text-text-secondary' },

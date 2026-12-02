@@ -154,3 +154,69 @@ test('/requirement/assist：提示词带首轮指令与材料标注，且不写�
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('评审通过自动拆卡：条件齐了就建卡，条件不齐把原因带回去（不静默）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-req-autosplit-'))
+  const store = new StudioStore(join(dir, 'state.json'), { dbFile: join(dir, 'state.db'), secrets: new SecretStore(join(dir, '.secrets.json')) })
+  /* 真建卡：splitRequirement 通过注入的 createTask 落库，这里给一个最小实现（编号 + 挂 pointId）。 */
+  configureRequirementRoutes({
+    readJsonBody: async req => req.body ?? {},
+    sendJson: (res, status, payload) => { res.status = status; res.body = payload },
+    publicState: () => ({ revision: 1 }),
+    createTask: async (innerStore, input) => {
+      let created = null
+      await innerStore.mutate(state => {
+        created = { id: 't-' + Math.random().toString(36).slice(2, 8), code: 'DEV-00' + (state.tasks.length + 1), title: input.title, pointId: input.pointId, status: 'clarify', requirementId: input.requirementId, checklist: [] }
+        state.tasks.push(created)
+      })
+      return created
+    },
+  })
+  try {
+    await store.ready
+    await store.mutate(state => {
+      state.requirements.push({
+        id: 'req-split', code: 'REQ-2026-777', title: '自动拆卡', status: 'review',
+        /* 澄清三问答完 + 功能点带可判定验收条件，才允许拆 */
+        discovery: { server: '有服务端', auth: '由本需求做', boundary: '一期只做列表与详情' },
+        points: [{ id: 'p1', title: '列表页', description: '', priority: 'normal', status: 'draft', acceptance: [{ id: 'a1', text: '列表能按状态筛选' }] }],
+        docs: [], history: [], pool: null, review: { status: 'pending', by: '人', at: 1, note: '' },
+      })
+    })
+    const approved = await call(store, '/requirement/review', { id: 'REQ-2026-777', decision: 'approve', by: '人' })
+    assert.equal(approved.res.status, 200)
+    assert.equal(approved.res.body.split.created.length, 1, '评审通过要自动建卡：' + JSON.stringify(approved.res.body.split))
+    assert.equal(store.snapshot().tasks.length, 1, '卡真的落库了')
+
+    // 再点一次通过：功能点已经有卡 → 不再重复建，原因带回来
+    const again = await call(store, '/requirement/review', { id: 'REQ-2026-777', decision: 'approve', by: '人' })
+    assert.equal(again.res.body.split, null)
+    assert.match(String(again.res.body.splitSkipped), /都已经有卡/)
+  } finally {
+    store.db?.close?.()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('评审通过但澄清没答完：不建卡，把「还差什么」写进 splitSkipped', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-req-autosplit-gap-'))
+  const store = new StudioStore(join(dir, 'state.json'), { dbFile: join(dir, 'state.db'), secrets: new SecretStore(join(dir, '.secrets.json')) })
+  try {
+    await store.ready
+    await store.mutate(state => {
+      state.requirements.push({
+        id: 'req-gap', code: 'REQ-2026-778', title: '澄清没答完', status: 'review',
+        discovery: { server: '', auth: '', boundary: '' },
+        points: [{ id: 'p1', title: '列表页', acceptance: [{ id: 'a1', text: '能筛选' }] }],
+        docs: [], history: [], pool: null, review: { status: 'pending', by: '人', at: 1, note: '' },
+      })
+    })
+    const res = await call(store, '/requirement/review', { id: 'REQ-2026-778', decision: 'approve', by: '人' })
+    assert.equal(res.res.body.split, null)
+    assert.match(String(res.res.body.splitSkipped), /澄清/)
+    assert.equal(store.snapshot().tasks.length, 0)
+  } finally {
+    store.db?.close?.()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
