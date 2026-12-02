@@ -16,10 +16,10 @@ import { parseMentions, resolveMentionTarget, runSummary } from './dispatcher.js
 import { publishNoteMentions } from './mention-note.js'
 import { mineSkillFromCard } from './skill-mine.js'
 import { removeTaskComment, updateTaskComment } from './comments.js'
-import { resolveRequirement, requirementRefHint, reviewRequirement, saveTaskDesign } from './reviews.js'
+import { resolveRequirement, requirementRefHint, saveTaskDesign } from './reviews.js'
 import { appendRequirementComment, removeRequirementComment, updateRequirementComment } from './requirement-comments.js'
 import { assistMessages, buildRequirementContext, compactAssistHistory, requirementAssistPrompt, streamAssistReply } from './requirement-assist.js'
-import { splitRequirement } from './split.js'
+import { reviewRequirementAndSplit, splitRequirement } from './split.js'
 import { appendPointAcceptance } from './acceptance.js'
 import { skillUsage, skillUsageLine } from './skill-usage.js'
 import { mergeGateFor, mergeGateLine } from './merge-gate.js'
@@ -183,8 +183,7 @@ export function registerTools(ctx, store) {
     },
     async execute(args) {
       await store.ready
-      const actor = String(args.by ?? 'agent').slice(0, 40)
-      const notes = []
+      const actor = String(args.by ?? 'agent').slice(0, 40), notes = []
       await store.mutate(state => {
         const access = state.config.access ?? { enabled: false, agents: 'inherit', members: [] }
         if (typeof args.enabled === 'boolean') {
@@ -257,14 +256,18 @@ export function registerTools(ctx, store) {
       note: { type: 'string', description: '评审意见；reject 必填。' },
     },
     async execute(args) {
-      const requirement = await reviewRequirement(store, {
+      /* 评审通过后自动拆卡（与 /requirement/review 同一口径）：门禁不满足时把原因带回来，不静默。 */
+      const decision = String(args.decision ?? ''), { requirement, split, splitSkipped } = await reviewRequirementAndSplit(store, {
         id: args.id,
-        decision: String(args.decision ?? ''),
+        decision,
         by: String(args.by ?? 'agent'),
         note: String(args.note ?? ''),
-      })
+      }, host.createTask)
       const label = { pending: '待评审', approved: '评审通过', changes_requested: '打回要改' }[requirement?.review?.status] ?? requirement?.review?.status ?? ''
-      return `需求 ${requirement?.code || requirement?.id}：${label}${String(args.note ?? '') === '' ? '' : `（${String(args.note).slice(0, 80)}）`}`
+      const tail = split === null
+        ? (splitSkipped === '' ? '' : `；没自动建卡：${splitSkipped.slice(0, 160)}`)
+        : `；已自动建 ${split.created.length} 张卡：${split.created.map(task => task.code || task.id).join('、')}`
+      return `需求 ${requirement?.code || requirement?.id}：${label}${String(args.note ?? '') === '' ? '' : `（${String(args.note).slice(0, 80)}）`}${tail}`
     },
   }))
 
@@ -299,8 +302,7 @@ export function registerTools(ctx, store) {
     },
     async execute(args) {
       await store.ready
-      const state = store.snapshot()
-      const rows = state.requirements
+      const state = store.snapshot(), rows = state.requirements
         .filter(req => args.project === undefined || req.project === args.project)
         .filter(req => args.status === undefined || req.status === args.status)
       if (rows.length === 0) return '还没有登记任何需求。用 studio_requirement_save 建一条。'
@@ -384,8 +386,8 @@ export function registerTools(ctx, store) {
       if (args.prd !== undefined || args.proto !== undefined || args.acceptance !== undefined) {
         input.links = { prd: args.prd ?? '', proto: args.proto ?? '', acceptance: args.acceptance ?? '' }
       }
-      const requirement = await saveRequirement(store, input)
-      return `已保存需求 ${requirement.code}（${REQ_STATUS_LABEL[requirement.status] ?? requirement.status}）：${requirement.title}${readbackRequirement(requirement.id)}`
+      const saved = await saveRequirement(store, input)
+      return `已保存需求 ${saved.code}（${REQ_STATUS_LABEL[saved.status] ?? saved.status}）：${saved.title}${readbackRequirement(saved.id)}`
     },
   }))
 
@@ -433,8 +435,7 @@ export function registerTools(ctx, store) {
       by: { type: 'string', description: '谁改的。' },
     },
     async execute(args) {
-      const snapshotForDoc = store.snapshot()
-      const docTarget = resolveRequirement(snapshotForDoc, String(args.id ?? ''))
+      const snapshotForDoc = store.snapshot(), docTarget = resolveRequirement(snapshotForDoc, String(args.id ?? ''))
       if (docTarget === undefined) throw new Error(requirementRefHint(snapshotForDoc, String(args.id ?? '')))
       const result = await mutateReqDoc(store, {
         id: docTarget.id, action: String(args.action ?? 'add'), docId: args.docId,
@@ -461,8 +462,7 @@ export function registerTools(ctx, store) {
       by: { type: 'string', description: '谁改的（写进 history）。' },
     },
     async execute(args) {
-      const snapshotForRequester = store.snapshot()
-      const requesterTarget = resolveRequirement(snapshotForRequester, String(args.id ?? ''))
+      const snapshotForRequester = store.snapshot(), requesterTarget = resolveRequirement(snapshotForRequester, String(args.id ?? ''))
       if (requesterTarget === undefined) throw new Error(requirementRefHint(snapshotForRequester, String(args.id ?? '')))
       const cleared = String(args.action ?? 'set') === 'clear'
       const requester = cleared ? null : { name: String(args.name ?? '').trim().slice(0, 40), dept: String(args.dept ?? '').trim().slice(0, 40), contact: String(args.contact ?? '').trim().slice(0, 80), at: Date.now() }

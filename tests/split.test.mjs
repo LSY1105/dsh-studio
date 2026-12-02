@@ -121,12 +121,13 @@ test('工具层：requirement_save 能写 discovery / points，requirement_split
 
     // 没评审前拆 → 报错（门禁在工具层同样生效）
     await assert.rejects(() => split.execute({ id: saved.id }, {}), /先过评审/)
-    // 评审通过后拆 → 出一张卡
+    /* 评审通过 → **自动拆卡**（2026-12-02）：以前 approve 只改状态，还得再点一次拆卡。 */
     const review = registered.find(tool => tool.name === 'studio_requirement_review')
-    await review.execute({ id: saved.id, decision: 'approve', by: '产品' }, {})
-    const out = await split.execute({ id: saved.id }, {})
-    assert.match(String(out), /拆出 1 张卡/)
-    assert.equal(store.snapshot().tasks.length, 1)
+    const approved = await review.execute({ id: saved.id, decision: 'approve', by: '产品' }, {})
+    assert.match(String(approved), /已自动建 1 张卡/)
+    assert.equal(store.snapshot().tasks.length, 1, '评审通过就把卡建出来了')
     assert.equal(store.snapshot().tasks[0].pointId, 'p1')
+    // 再手动拆一次：功能点已经有卡，按既有门禁拒绝，不重复建
+    await assert.rejects(() => split.execute({ id: saved.id }, {}), /都已经有卡/)
   })
 })

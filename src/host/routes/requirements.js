@@ -1,7 +1,7 @@
 import { INTAKE_HTML, MINE_HTML, STATUS_HTML } from '../intake-pages.js'
 import { checklistFromAcceptance } from '../acceptance.js'
 import { resolveRequirement, requirementRefHint, reviewRequirement } from '../reviews.js'
-import { splitRequirement } from '../split.js'
+import { reviewRequirementAndSplit, splitRequirement } from '../split.js'
 import { childTaskBlockers } from '../executor.js'
 import { appendRequirementComment, removeRequirementComment, updateRequirementComment } from '../requirement-comments.js'
 import { resolveSigner } from '../access.js'
@@ -286,15 +286,16 @@ export async function handleRequirementRoute({ method, route, req, res, store, u
   if (method === 'POST' && route === '/requirement/review') {
     const body = await host.readJsonBody(req)
     rejectUnknownFields('/requirement/review', body)
-    // 逻辑与 studio_requirement_review 工具共用一份（src/host/reviews.js），编号/内部 id 都认
-    const requirement = await reviewRequirement(store, {
+    const decision = String(body.decision ?? 'approve')
+    /* 评审通过后**自动拆卡**（门禁与手动拆卡一致；不满足时把原因原样带回，见 split.js）。 */
+    const { requirement, split, splitSkipped } = await reviewRequirementAndSplit(store, {
       id: body.id,
-      decision: String(body.decision ?? 'approve'),
+      decision,
       by: String(body.by ?? '').trim() || '人',
       note: String(body.note ?? ''),
-    })
+    }, host.createTask)
     const snapshot = store.snapshot()
-    host.sendJson(res, 200, { ok: true, requirement, review: requirement.review ?? null, progress: requirementProgress(snapshot, requirement), state: host.publicState(store) })
+    host.sendJson(res, 200, { ok: true, requirement, review: requirement.review ?? null, split, splitSkipped, progress: requirementProgress(snapshot, requirement), state: host.publicState(store) })
     return true
   }
   if (method === 'POST' && route === '/requirement/split') {

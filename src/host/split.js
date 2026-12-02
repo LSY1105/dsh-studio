@@ -7,7 +7,7 @@
 import { checklistFromAcceptance } from './acceptance.js'
 import { addDraftCases } from './executor.js'
 import { backendCoverageWarning, discoveryGaps, frontendOnlyWarning, vaguePointsWarning } from './discovery.js'
-import { resolveRequirement, requirementRefHint } from './reviews.js'
+import { resolveRequirement, requirementRefHint, reviewRequirement } from './reviews.js'
 
 /** 拆卡前的提示（不拦）：说了有后端却没覆盖、说了没后端却要动接口、功能点太空。 */
 export function splitWarnings(requirement) {
@@ -80,4 +80,29 @@ export async function splitRequirement(store, input, createTask) {
   }
   return { requirement, created, warnings: splitWarnings(requirement) }
 }
+
+/**
+ * 评审 + 通过后自动拆卡（HTTP 路由与 studio_requirement_review 共用这一份）。
+ *
+ * 为什么放在这里：用户 2026-12-02 反馈「点了评审通过，卡没建出来，还得再点一次拆卡」。
+ * 自动拆卡的门禁与手动拆卡完全一样（评审通过 + 澄清答完 + 有可判定验收条件），
+ * 不满足就把原因放进 splitSkipped 原样带回去——不静默失败，也不越权替人跳过门禁。
+ *
+ * @returns {{ requirement, split: {created, warnings}|null, splitSkipped: string }}
+ */
+export async function reviewRequirementAndSplit(store, input, createTask) {
+  const requirement = await reviewRequirement(store, input)
+  let split = null
+  let splitSkipped = ''
+  if (String(input?.decision ?? '') === 'approve') {
+    try {
+      const out = await splitRequirement(store, { id: requirement.id }, createTask)
+      split = { created: out.created, warnings: out.warnings }
+    } catch (error) {
+      splitSkipped = String(error?.message ?? error).slice(0, 300)
+    }
+  }
+  return { requirement, split, splitSkipped }
+}
+
 
