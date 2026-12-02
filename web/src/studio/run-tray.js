@@ -25,7 +25,9 @@ const ERROR = 'p-1 text-caption-2-regular text-text-error-primary'
 
 export function createRunTray({ h, React, api }) {
   const elapsed = ms => {
-    const total = Math.max(0, Math.round(Number(ms) || 0) / 1000)
+    /* 先除再四舍五入：以前 Math.round(ms)/1000 会得到 371.934 这种小数，
+       秒数直接拼进字符串 → 「已跑 6m11.934000000000026s」（2026-12-02 真机截图）。 */
+    const total = Math.max(0, Math.round((Number(ms) || 0) / 1000))
     if (total < 60) return `${total}s`
     return `${Math.floor(total / 60)}m${String(total % 60).padStart(2, '0')}s`
   }
@@ -67,10 +69,14 @@ export function createRunTray({ h, React, api }) {
 
     const running = Array.isArray(agents?.running) ? agents.running : []
     const stalled = (state.tasks ?? []).filter(task => task.stalled === true).length
+    /* 显示**有效并发**而不是配置值：隔离是 none 时平台会把并发压到 1（parallel-guard），
+       以前这里显示 maxConcurrent=8、却只有 1 张在跑，看起来像「空闲智能体没用起来」。 */
+    const cap = Number(agents?.effectiveMaxConcurrent ?? agents?.maxConcurrent ?? 0) || 0
+    const capped = cap > 0 && Number(agents?.maxConcurrent ?? cap) > cap
     const label = failed
       ? '运行态读取失败'
       : running.length > 0
-        ? `AI 在跑 ${running.length}`
+        ? 'AI 在跑'
         : stalled > 0 ? `停摆 ${stalled} 张` : 'AI 空闲'
     /* 红 / 绿 / 灰三态的点：token 直出，暗色主题跟着 BoardUI 走。 */
     const dot = failed || stalled > 0
@@ -114,10 +120,17 @@ export function createRunTray({ h, React, api }) {
       },
         h('span', { className: `${DOT} ${dot}`, 'aria-hidden': 'true' }),
         h('span', {}, label),
-        running.length > 0
-          ? h('span', { className: ROW_META }, `${running.length}/${agents?.maxConcurrent ?? '—'}`)
+        running.length > 0 || cap > 0
+          ? h('span', { className: ROW_META, 'data-run-cap': String(cap) }, `${running.length}/${cap || '—'}`)
           : null),
       h('div', { className: PANEL, 'data-run-tray-panel': '' },
+        agents?.enabled === false
+          ? h('div', { className: ERROR, 'data-run-tray-off': '' }, '自动派单是关的：不会把卡自动派给空闲专家（设置 → 自动派单 打开）。')
+          : null,
+        capped
+          ? h('div', { className: ERROR, 'data-run-tray-cap': '' },
+            `并发被压到 ${cap}：${String(agents?.isolationWarning ?? '').trim() || '隔离不足（并发 > 1 必须配 worktree）'}。要并行跑，把「隔离」设为 worktree 并给项目配本机代码目录。`)
+          : null,
         failed
           ? h('div', { className: ERROR }, '读不到 /agents：可能是派单引擎还没起来，或服务刚重启。')
           : null,
