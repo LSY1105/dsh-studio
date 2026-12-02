@@ -2568,3 +2568,18 @@ worktree 记录多一个 `fallback: true`，能看出它是从兜底工作区切
 
 **验证**：`tests/dispatch-cwd.test.mjs` 新增 `worktreeRepoFor` 用例（服务优先 / 项目兜底 / 无配置
 退默认目录）；`npm test` 933 通过 / 1 跳过；`verify:pages` 59 项。
+
+## 2026-12-02：需求矩阵「只看未覆盖」勾选后白屏
+
+**现象**：需求详情 → 功能点矩阵 → 勾「只看未覆盖」，整页「渲染失败」。
+
+**根因**：矩阵行直接读 `point.cards.length` / `point.cases.total` / `point.acceptance.length`；
+历史或降级数据里这些字段可能没有（老服务、导入数据），一渲染就抛
+`Cannot read properties of undefined (reading 'length')`，被页面级错误边界吞成白屏。
+复现方式：假宿主 + 真 bundle，把某个功能点的 `cards/cases/acceptance` 置空 → 修复前整页崩，修复后正常。
+
+另外「只看未覆盖」外面套了一层 `<label>`，而 `CheckField`（BoardUI Checkbox）自己就是 label，
+一次点击触发两次 toggle（勾上又弹回）——一并去掉外层 label。
+
+**验证**：三种矩阵形状（全覆盖 / loose 缺失 / 老数据缺字段）探针均不崩；`npm test` 933 通过 / 1 跳过；
+`verify:pages` 59 项；218 真机（0.25.5 部署后）勾「只看未覆盖」2/2 → 1/2、`pageerror 0`。
