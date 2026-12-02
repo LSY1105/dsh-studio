@@ -3,7 +3,7 @@
 // 为什么改成按项目分层：以前所有需求文件夹平铺在云盘根下，两三个「库存预占」长得一模一样，
 // 分不清谁是谁；而 agent 找文档是「这个项目的这个需求」，不是「某个叫库存预占的文件夹」。
 //
-// 目标形状：
+// 目标形状（子目录在建需求文件夹时一次建齐，避免编号断档 01/02/04/07）：
 //   根文件夹（设置里的「云盘根文件夹」）
 //     ├─ ORD 订单中心/                  ← 项目（按业务项目）
 //     │    ├─ REQ-2026-001 积分抵扣/     ← 需求
@@ -11,6 +11,8 @@
 //     │    │    ├─ 02 设计文档/
 //     │    │    ├─ 03 用例/
 //     │    │    ├─ 04 测试报告/
+//     │    │    ├─ 05 发布/
+//     │    │    ├─ 06 代码评审/
 //     │    │    └─ 07 其它/
 //     │    └─ REQ-2026-002 …
 //     └─ 未归属项目/                    ← 没挂项目的需求（缺陷、临时需求）落这里
@@ -27,6 +29,15 @@ export const ARTIFACT_FOLDERS = {
   screenshot: '07 其它',
   other: '07 其它',
 }
+
+/**
+ * 需求文件夹下**应该存在的全部**子目录（01–07，按名字排序）。
+ *
+ * 为什么单列一份：子目录以前是「有哪种交付物才建哪个」，于是真机上一条需求下只有
+ * 01 / 02 / 04 / 07 —— 编号是断的，看起来像丢了几类。现在建需求文件夹时一次建齐，
+ * 老需求由 ensureAllKindFolders 补齐（按名字复用，不会重复建）。
+ */
+export const ARTIFACT_FOLDER_LIST = Object.freeze([...new Set(Object.values(ARTIFACT_FOLDERS))].sort())
 
 /** 没挂项目的需求落这里（不丢，但要能一眼看出没归属）。 */
 export const UNASSIGNED_PROJECT_FOLDER = '未归属项目'
@@ -62,6 +73,18 @@ export function requirementFolderNameOf(requirement) {
 /** 产物类型对应的子文件夹名（未知类型归「其它」）。 */
 export function artifactFolderName(kind) {
   return ARTIFACT_FOLDERS[String(kind ?? '').trim()] ?? ARTIFACT_FOLDERS.other
+}
+
+/**
+ * 子目录就绪情况的一句话（工具输出/面板提示共用）：01–07 里几个已就绪、缺了哪些、为什么缺。
+ * 放在这里而不是各处拼字符串：口径只有一处，工具与面板不会各说各的。
+ */
+export function kindFolderLine(folder) {
+  const kinds = folder?.kinds ?? {}
+  const ready = ARTIFACT_FOLDER_LIST.filter(name => String(kinds[name]?.token ?? '').trim() !== '')
+  const head = `子目录 ${ready.length}/${ARTIFACT_FOLDER_LIST.length} 已就绪（${ARTIFACT_FOLDER_LIST.join(' / ')}）`
+  const error = String(folder?.kindsError ?? '')
+  return error === '' ? head : `${head}\n子目录没建全：${error}`
 }
 
 /**
@@ -113,6 +136,8 @@ export function sanitizeRequirementFolder(raw) {
     parentName: String(input.parentName ?? '').trim().slice(0, 200),
     kinds,
     at: Number(input.at) || 0,
+    // 子目录（01–07）没建全的原因。与 error（需求文件夹本身建失败）分开，别混成一个字段。
+    kindsError: String(input.kindsError ?? '').slice(0, 300),
     error: String(input.error ?? '').slice(0, 300),
   }
 }

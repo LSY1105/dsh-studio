@@ -606,7 +606,9 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
         setDriveBusy(true); setDriveNote(null)
         try {
           const json = await api('/requirement/folder', { id: current.id })
-          setDriveNote(json.ok ? `云盘文件夹已就绪：${json.folder?.url ?? ''}` : `创建失败：${json.error || json.folder?.error || '未知原因'}`)
+          const ready = Object.keys(json.folder?.kinds ?? {}).length
+          const tail = json.folder?.kindsError ? `｜子目录没建全：${json.folder.kindsError}` : (ready > 0 ? `｜01–07 子目录 ${ready} 个已就绪` : '')
+          setDriveNote(json.ok ? `云盘文件夹已就绪：${json.folder?.url ?? ''}${tail}` : `创建失败：${json.error || json.folder?.error || '未知原因'}`)
         } catch (err) { setDriveNote(err.message) } finally { setDriveBusy(false) }
       }
       const syncReqArtifacts = async () => {

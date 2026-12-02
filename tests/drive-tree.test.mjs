@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { artifactFolderName, findFolder, projectFolderName, requirementFolderNameOf, safeFolderName } from '../src/host/drive-folders.js'
-import { deleteProjectFolder, deleteRequirementFolder, ensureKindFolder, ensureProjectFolder, ensureRequirementFolder } from '../src/host/drive-sync.js'
+import { ARTIFACT_FOLDER_LIST, artifactFolderName, findFolder, projectFolderName, requirementFolderNameOf, safeFolderName, sanitizeRequirementFolder } from '../src/host/drive-folders.js'
+import { deleteProjectFolder, deleteRequirementFolder, ensureAllKindFolders, ensureKindFolder, ensureProjectFolder, ensureRequirementFolder } from '../src/host/drive-sync.js'
 import { larkUploadArgs } from '../src/host/lark-upload.js'
 import { commandArgs, quoteForCmd } from '../src/host/cmd-args.js'
 import { SecretStore, StudioStore } from '../src/host/store.js'
@@ -33,6 +33,20 @@ test('产物类型 → 子文件夹：带序号，未知类型归「其它」', 
   assert.equal(artifactFolderName(''), '07 其它')
 })
 
+test('全部子目录：01–07 连续、无重复（真机云盘里编号断档就是从这条兜的）', () => {
+  assert.deepEqual([...ARTIFACT_FOLDER_LIST], [
+    '01 需求文档', '02 设计文档', '03 用例', '04 测试报告', '05 发布', '06 代码评审', '07 其它',
+  ])
+  assert.equal(new Set(ARTIFACT_FOLDER_LIST).size, ARTIFACT_FOLDER_LIST.length, '不能有重复目录名')
+})
+
+test('需求目录记录：子目录失败原因单独存 kindsError，不混进「需求文件夹建失败」的 error', () => {
+  const folder = sanitizeRequirementFolder({ token: 'T', error: '', kindsError: '03 用例：权限不足' })
+  assert.equal(folder.kindsError, '03 用例：权限不足')
+  assert.equal(folder.error, '')
+  assert.equal(sanitizeRequirementFolder({ token: 'T' }).kindsError, '')
+})
+
 test('findFolder：只认同层同名目录，忽略非目录条目', () => {
   const list = [
     { name: 'ORD 订单中心', token: 't1', type: 'folder' },
@@ -51,6 +65,51 @@ const stubLark = results => {
     return results.shift() ?? { ok: true, data: { items: [] } }
   }
   return { fn, calls }
+}
+
+/**
+ * 有状态的假云盘：记着每个父目录下有哪些子目录。
+ *
+ * 为什么不用「按顺序吐结果」的桩：建需求目录之后还要建 01–07 个子目录、老需求还要跨轮补齐，
+ * 按顺序排队会让每条测试都变成数调用次序的谜题。这里只认「同层同名」这一条真规则。
+ */
+const fakeDrive = ({ seed = [], deny } = {}) => {
+  const entries = seed.map(item => ({ ...item }))
+  const calls = []
+  let seq = 0
+  const valueOf = (args, flag) => args[args.indexOf(flag) + 1]
+  const fn = async args => {
+    calls.push(args.join(' '))
+    if (args.includes('list')) {
+      const parent = valueOf(args, '--folder-token')
+      const items = entries
+        .filter(item => item.parent === parent)
+        .map(item => ({ name: item.name, token: item.token, url: item.url, type: 'folder' }))
+      return { ok: true, data: { items } }
+    }
+    if (args.includes('+create-folder')) {
+      const parent = valueOf(args, '--folder-token')
+      const name = valueOf(args, '--name')
+      if (typeof deny === 'function' && deny(name) === true) return { ok: false, error: `建「${name}」被拒` }
+      const token = `F${++seq}`
+      entries.push({ parent, name, token, url: `https://x/${token}` })
+      return { ok: true, data: { folder_token: token, url: `https://x/${token}`, name } }
+    }
+    if (args.includes('+delete')) return { ok: true, data: {} }
+    return { ok: true, data: {} }
+  }
+  const childrenOf = parent => entries.filter(item => item.parent === parent).map(item => item.name).sort()
+  return { fn, calls, entries, childrenOf }
+}
+
+/** 一份「项目目录 + 需求目录 + 01–07 子目录已经就绪」的云盘种子数据。 */
+const seededDrive = () => {
+  const seed = [
+    { parent: 'ROOT', name: 'ORD 订单中心', token: 'PROJ', url: 'https://x/proj' },
+    { parent: 'PROJ', name: 'REQ-2026-001 积分抵扣', token: 'REQ', url: 'https://x/req' },
+  ]
+  for (const name of ARTIFACT_FOLDER_LIST) seed.push({ parent: 'REQ', name, token: `K-${name}`, url: '' })
+  return seed
 }
 
 const withStore = async (fn) => {
@@ -75,31 +134,27 @@ const withStore = async (fn) => {
 
 test('建需求文件夹：先建项目文件夹（根下面），再在项目下面建需求文件夹', async () => {
   await withStore(async store => {
-    const { fn, calls } = stubLark([
-      { ok: true, data: { items: [] } },                                   // 列根：没有同名项目目录
-      { ok: true, data: { folder_token: 'PROJ', url: 'https://x/proj' } }, // 建项目目录
-      { ok: true, data: { items: [] } },                                   // 列项目：没有同名需求目录
-      { ok: true, data: { folder_token: 'REQ', url: 'https://x/req' } },   // 建需求目录
-    ])
+    const { fn, calls, entries } = fakeDrive()
     const folder = await ensureRequirementFolder(store, 'req-1', fn)
-    assert.equal(folder.token, 'REQ')
-    assert.equal(folder.parentToken, 'PROJ')
+    const projectToken = entries.find(item => item.name === 'ORD 订单中心')?.token
+    assert.equal(folder.parentToken, projectToken)
     assert.equal(folder.parentName, 'ORD 订单中心')
     assert.ok(calls.some(call => call.includes('--folder-token ROOT') && call.includes('--name ORD 订单中心')), calls.join(' | '))
-    assert.ok(calls.some(call => call.includes('--folder-token PROJ') && call.includes('--name REQ-2026-001 积分抵扣')), calls.join(' | '))
-    assert.equal(store.snapshot().config.feishu.projectFolders.ord.token, 'PROJ', '项目目录要缓存进配置')
+    assert.ok(calls.some(call => call.includes(`--folder-token ${projectToken}`) && call.includes('--name REQ-2026-001 积分抵扣')), calls.join(' | '))
+    assert.equal(store.snapshot().config.feishu.projectFolders.ord.token, projectToken, '项目目录要缓存进配置')
+    // 新需求一次建齐 01–07：编号不能断（真机曾在云盘里只看到 01/02/04/07）
+    assert.deepEqual(entries.filter(item => item.parent === folder.token).map(item => item.name).sort(), [...ARTIFACT_FOLDER_LIST])
+    assert.deepEqual(Object.keys(store.snapshot().requirements[0].folder.kinds).sort(), [...ARTIFACT_FOLDER_LIST])
   })
 })
 
-test('同名目录复用：列出来已经有了就不重复建', async () => {
+test('同名目录复用：列出来已经有了就不重复建（含 01–07 子目录）', async () => {
   await withStore(async store => {
-    const { fn, calls } = stubLark([
-      { ok: true, data: { items: [{ name: 'ORD 订单中心', token: 'PROJ', type: 'folder' }] } },
-      { ok: true, data: { items: [{ name: 'REQ-2026-001 积分抵扣', token: 'REQ', type: 'folder' }] } },
-    ])
+    const { fn, calls } = fakeDrive({ seed: seededDrive() })
     const folder = await ensureRequirementFolder(store, 'req-1', fn)
     assert.equal(folder.token, 'REQ')
     assert.ok(!calls.some(call => call.includes('+create-folder')), '不该再建目录：' + calls.join(' | '))
+    assert.deepEqual(Object.keys(folder.kinds).sort(), [...ARTIFACT_FOLDER_LIST], '复用到的子目录也要缓存下来')
   })
 })
 
@@ -109,32 +164,32 @@ test('换云盘根目录后项目文件夹缓存失效：不会把新需求建�
     await store.mutate(state => {
       state.config.feishu.projectFolders = { ord: { token: 'OLD_PROJ', url: '', name: 'ORD 订单中心', at: 1, error: '' } }
     })
-    const { fn, calls } = stubLark([
-      { ok: true, data: { items: [] } },                                      // 列新根：没有同名项目目录
-      { ok: true, data: { folder_token: 'NEW_PROJ', url: 'https://x/new' } }, // 在新根下建项目目录
-      { ok: true, data: { items: [] } },                                      // 列项目：没有同名需求目录
-      { ok: true, data: { folder_token: 'REQ', url: 'https://x/req' } },
-    ])
+    const { fn, calls, entries } = fakeDrive({
+      seed: [{ parent: 'OLDROOT', name: 'ORD 订单中心', token: 'OLD_PROJ', url: '' }],
+    })
     const folder = await ensureRequirementFolder(store, 'req-1', fn)
-    assert.equal(folder.parentToken, 'NEW_PROJ')
+    const fresh = entries.find(item => item.parent === 'ROOT' && item.name === 'ORD 订单中心')
+    assert.equal(folder.parentToken, fresh.token)
     assert.ok(calls.some(call => call.includes('--folder-token ROOT')), '新根下要重新找/建项目目录：' + calls.join(' | '))
+    assert.ok(!calls.some(call => call.includes('--folder-token OLDROOT')), '不该继续用旧根：' + calls.join(' | '))
     const cache = store.snapshot().config.feishu.projectFolders.ord
-    assert.equal(cache.token, 'NEW_PROJ')
+    assert.equal(cache.token, fresh.token)
     assert.equal(cache.root, 'ROOT', '缓存要记住根目录，换根后自动失效')
   })
 })
 
-test('同一根目录下项目文件夹缓存直接复用（不重复列根目录）', async () => {
+test('同一根目录下项目文件夹缓存直接复用（缓存齐了就不发任何请求）', async () => {
   await withStore(async store => {
     await store.mutate(state => {
       state.config.feishu.projectFolders = { ord: { token: 'PROJ', url: '', name: 'ORD 订单中心', root: 'ROOT', at: 1, error: '' } }
+      const kinds = {}
+      for (const name of ARTIFACT_FOLDER_LIST) kinds[name] = { token: `K-${name}`, url: '', name, at: 1 }
+      state.requirements[0].folder = { token: 'REQ', url: '', name: 'REQ-2026-001 积分抵扣', parentToken: 'PROJ', at: 1, error: '', kinds }
     })
-    const { fn, calls } = stubLark([
-      { ok: true, data: { items: [{ name: 'REQ-2026-001 积分抵扣', token: 'REQ', type: 'folder' }] } },
-    ])
+    const { fn, calls } = fakeDrive({ seed: seededDrive() })
     const folder = await ensureRequirementFolder(store, 'req-1', fn)
     assert.equal(folder.parentToken, 'PROJ')
-    assert.ok(!calls.some(call => call.includes('--folder-token ROOT')), '缓存命中时不该再列根目录：' + calls.join(' | '))
+    assert.equal(calls.length, 0, '缓存命中时不该再发请求：' + calls.join(' | '))
   })
 })
 
@@ -160,15 +215,71 @@ test('产物子文件夹：按类型建在需求目录下，并缓存', async ()
 test('没挂项目的需求落到「未归属项目」目录', async () => {
   await withStore(async store => {
     await store.mutate(state => { state.requirements[0].project = '' })
-    const { fn, calls } = stubLark([
-      { ok: true, data: { items: [] } },
-      { ok: true, data: { folder_token: 'MISC' } },
-      { ok: true, data: { items: [] } },
-      { ok: true, data: { folder_token: 'REQ' } },
-    ])
+    const { fn, calls, entries } = fakeDrive()
     const folder = await ensureRequirementFolder(store, 'req-1', fn)
     assert.equal(folder.parentName, '未归属项目')
     assert.ok(calls.some(call => call.includes('--name 未归属项目')), calls.join(' | '))
+    const misc = entries.find(item => item.parent === 'ROOT' && item.name === '未归属项目')
+    assert.ok(misc !== undefined, '未归属项目目录要建在根下')
+    assert.equal(folder.parentToken, misc.token)
+  })
+})
+
+test('子目录一次建齐：01–07 连续，不再「有哪种交付物才建哪个」', async () => {
+  await withStore(async store => {
+    await store.mutate(state => {
+      state.requirements[0].folder = { token: 'REQ', url: '', name: 'REQ-2026-001 积分抵扣', at: 1, error: '' }
+    })
+    const { fn, calls, childrenOf } = fakeDrive()
+    const report = await ensureAllKindFolders(store, 'req-1', fn)
+    assert.equal(report.ok, true)
+    assert.deepEqual(report.created, [...ARTIFACT_FOLDER_LIST])
+    assert.deepEqual(childrenOf('REQ'), [...ARTIFACT_FOLDER_LIST].sort())
+    assert.deepEqual(Object.keys(store.snapshot().requirements[0].folder.kinds).sort(), [...ARTIFACT_FOLDER_LIST])
+    // 齐了之后再调一次：不发任何请求
+    const before = calls.length
+    const again = await ensureAllKindFolders(store, 'req-1', fn)
+    assert.equal(calls.length, before, '缓存齐了不该再发请求：' + calls.slice(before).join(' | '))
+    assert.equal(again.created.length, 0)
+    assert.equal(again.skipped, ARTIFACT_FOLDER_LIST.length)
+  })
+})
+
+test('老需求补齐：云盘里已有 01/02/04/07，只补 03/05/06（按名字复用，不重复建）', async () => {
+  await withStore(async store => {
+    await store.mutate(state => {
+      state.requirements[0].folder = { token: 'REQ', url: '', name: 'REQ-2026-001 积分抵扣', at: 1, error: '', kinds: {} }
+    })
+    const have = ['01 需求文档', '02 设计文档', '04 测试报告', '07 其它']
+    const seed = have.map(name => ({ parent: 'REQ', name, token: `OLD-${name}`, url: '' }))
+    const { fn, childrenOf, calls } = fakeDrive({ seed })
+    const report = await ensureAllKindFolders(store, 'req-1', fn)
+    assert.deepEqual(report.reused, have, '已有的按名字复用')
+    assert.deepEqual(report.created, ['03 用例', '05 发布', '06 代码评审'], '只补缺的')
+    assert.deepEqual(childrenOf('REQ'), [...ARTIFACT_FOLDER_LIST].sort(), '补齐后编号连续，且没有重复目录')
+    const kinds = store.snapshot().requirements[0].folder.kinds
+    assert.equal(kinds['01 需求文档'].token, 'OLD-01 需求文档', '复用到的旧目录 token 要保留')
+    assert.ok(calls.filter(call => call.includes('+create-folder')).length === 3, '只建 3 个：' + calls.join(' | '))
+  })
+})
+
+test('单个子目录建失败不抛：其余照建，原因记进 kindsError（下次还能补）', async () => {
+  await withStore(async store => {
+    await store.mutate(state => {
+      state.requirements[0].folder = { token: 'REQ', url: '', name: 'REQ-2026-001 积分抵扣', at: 1, error: '' }
+    })
+    const { fn } = fakeDrive({ deny: name => name === '06 代码评审' })
+    const report = await ensureAllKindFolders(store, 'req-1', fn)
+    assert.equal(report.ok, false)
+    assert.equal(report.errors.length, 1)
+    assert.equal(report.errors[0].name, '06 代码评审')
+    assert.equal(report.created.length, ARTIFACT_FOLDER_LIST.length - 1, '其余 6 个照建')
+    const folder = store.snapshot().requirements[0].folder
+    assert.equal(Object.keys(folder.kinds).length, ARTIFACT_FOLDER_LIST.length - 1)
+    assert.ok(String(folder.kindsError).includes('06 代码评审'), '失败原因要落库：' + folder.kindsError)
+    // 需求文件夹本身仍然可用：ensureRequirementFolder 不抛
+    const again = await ensureRequirementFolder(store, 'req-1', fakeDrive({ deny: name => name === '06 代码评审' }).fn)
+    assert.equal(again.token, 'REQ')
   })
 })
 
@@ -228,6 +339,7 @@ test('漏传 larkJson 要在调用点报清楚，而不是变成 "larkJson is no
       state.requirements[0].folder = { token: 'REQ', url: '', name: 'x', at: 1, error: '', kinds: {} }
     })
     await assert.rejects(() => ensureKindFolder(store, 'req-1', 'design'), /ensureKindFolder 需要传入 larkJson/)
+    await assert.rejects(() => ensureAllKindFolders(store, 'req-1'), /ensureAllKindFolders 需要传入 larkJson/)
     await assert.rejects(() => ensureRequirementFolder(store, 'req-1'), /ensureRequirementFolder 需要传入 larkJson/)
     await assert.rejects(() => deleteRequirementFolder(store, 'req-1'), /deleteRequirementFolder 需要传入 larkJson/)
   })
