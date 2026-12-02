@@ -165,6 +165,71 @@ export function assistMessages(history, latest) {
   return list.slice(-20)
 }
 
+/** 原文保留的最近轮数：与 requirementAssistPrompt 的「对话」窗口一致。 */
+export const ASSIST_VERBATIM_TURNS = 12
+
+/** 需要被压缩掉的老消息（超过最近 N 轮的那些）。 */
+export function assistDigestSource(messages) {
+  const list = Array.isArray(messages) ? messages : []
+  return list.length > ASSIST_VERBATIM_TURNS ? list.slice(0, list.length - ASSIST_VERBATIM_TURNS) : []
+}
+
+/** 压缩用的系统提示词：只提炼事实，不编造、不提问。 */
+const ASSIST_DIGEST_SYSTEM = [
+  '你是一名需求沟通记录员。把一段较早的「产品经理 ↔ 需求提出者」对话压缩成接续用的摘要。',
+  '只提炼对话里**已经出现过的事实**：已确认的需求事实、关键约束（时间/范围/数据/系统）、已经答过的问题、明确的「不做什么」。',
+  '不要编造对话里没有的信息，不要提新问题，不要写客套话。',
+  '输出 4-8 条短句，每条一行，用「- 」开头；总长度控制在 600 字以内。',
+].join('\n')
+
+/**
+ * 自动压缩较早的对话（与专家会话的上下文压缩同思路，但这里没有会话可压，
+ * 所以把「最近 12 轮原文」之前的轮次提炼成摘要）。
+ *
+ * 为什么需要：以前 prompt 只取最近 12 条，更早的内容被**静默丢掉**——长对话里
+ * 第一轮说清楚的背景、约束，过几轮模型就"忘了"，人只会觉得它反复问已回答过的问题。
+ * 摘要失败时退回确定性摘录（每条截 200 字），宁可贵一点，也不静默丢事实。
+ */
+export async function compactAssistHistory({ llm, messages, provider, model, timeoutMs = 30000 }) {
+  const older = assistDigestSource(messages)
+  if (older.length === 0) return { digest: '', compacted: false, dropped: 0, fallback: false }
+  const fallback = older
+    .map(item => `${item?.role === 'assistant' ? '助手' : '用户'}：${clipUserText(item?.content, 200)}`)
+    .join('\n')
+  let digest = ''
+  if (llm !== null && llm !== undefined && typeof llm.stream === 'function') {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), Math.max(1000, Number(timeoutMs) || 30000))
+    try {
+      const prompt = `把下面这段较早的对话压缩成摘要：\n\n${older.map(item => `${item?.role === 'assistant' ? '助手' : '用户'}：${clipUserText(item?.content, 800)}`).join('\n')}`
+      for await (const chunk of llm.stream({
+        provider,
+        model,
+        system: ASSIST_DIGEST_SYSTEM,
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+        temperature: 0,
+        maxTokens: 700,
+        signal: controller.signal,
+        purpose: 'requirement-assist-compact',
+      })) {
+        if (chunk?.type === 'text-delta') digest += String(chunk.text ?? '')
+        if (chunk?.type === 'block-end' && chunk.block?.type === 'text' && digest.trim() === '') digest = String(chunk.block.text ?? '')
+      }
+    } catch {
+      /* 压缩失败不影响主流程：下面退回确定性摘录 */
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const text = digest.trim()
+  return {
+    digest: (text !== '' ? text : fallback).slice(0, 2000),
+    compacted: true,
+    dropped: older.length,
+    fallback: text === '',
+  }
+}
+
 /** 澄清对话的系统提示词（路由与工具共用）。 */
 export const REQUIREMENT_ASSIST_SYSTEM = [
   '你是一名资深产品经理，正在帮用户把还没想清楚的想法澄清成可交付的需求。',
@@ -179,14 +244,20 @@ export const REQUIREMENT_ASSIST_SYSTEM = [
   '6. 用中文；不要使用代码围栏；不要客套话；不要一次输出完整 PRD。',
 ].join('\n')
 
-export function requirementAssistPrompt({ mode = 'chat', messages = [], context = '', title = '', attachments = [] }) {
+export function requirementAssistPrompt({ mode = 'chat', messages = [], context = '', title = '', attachments = [], digest = '' }) {
   const lines = [context, '']
   if (Array.isArray(attachments) && attachments.length > 0) {
     lines.push('用户贴的材料（平台已读取；读不到的已在下面注明，不要假装读过）：', ...attachments, '')
   }
   if (String(title ?? '').trim() !== '') lines.push(`用户给需求的暂定标题：${clipProse(title, 120)}`, '')
+  /* 更早的对话已被压缩成摘要（见 compactAssistHistory）。放在「对话」之前，并写清优先级：
+     摘要与最近对话冲突时以最近对话为准，否则模型会拿老口径推翻刚答完的事。 */
+  const digestText = String(digest ?? '').trim()
+  if (digestText !== '') {
+    lines.push('更早的对话（自动压缩的摘要；与下面最近几轮冲突时，以最近几轮为准）：', digestText, '')
+  }
   lines.push('对话：')
-  for (const message of messages.slice(-12)) {
+  for (const message of messages.slice(-ASSIST_VERBATIM_TURNS)) {
     const role = message?.role === 'assistant' ? '助手' : '用户'
     lines.push(`${role}：${clipUserText(message?.content, 1500)}`)
   }

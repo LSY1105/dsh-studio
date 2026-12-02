@@ -30,7 +30,7 @@ import {
   taskExitGate,
 } from '../executor.js'
 import { randomBytes } from 'node:crypto'
-import { assistMessages, buildRequirementContext, feishuLinks, isSheetLink, requirementAssistPrompt, streamAssistReply } from '../requirement-assist.js'
+import { assistMessages, buildRequirementContext, compactAssistHistory, feishuLinks, isSheetLink, requirementAssistPrompt, streamAssistReply } from '../requirement-assist.js'
 const INJECTED = ["commentTask","createTask","deleteRequirementFolder","getDefaultModel","getDispatcher","getLlm","publicState","readJsonBody","sendJson"]
 let host = {
   createTask: () => {},
@@ -267,17 +267,20 @@ export async function handleRequirementRoute({ method, route, req, res, store, u
         ? `- ${url}${String(pulled.title ?? '') === '' ? '' : `（${pulled.title}）`}：\n${String(pulled.text ?? '').slice(0, 3000)}`
         : `- ${url}：读取失败（${String(pulled.error ?? '未知原因').slice(0, 160)}）；不要假装读过，需要时请用户贴关键内容`)
     }
-    const prompt = requirementAssistPrompt({ mode, messages, context, title: body.title, attachments })
     const selection = host.getDefaultModel() ?? {}
     const provider = String(body.provider ?? selection.provider ?? 'deepseek-official')
     const model = String(body.model ?? selection.model ?? 'deepseek-v4.1-flash')
+    /* 自动压缩：对话超过 12 轮时，把更早的轮次提炼成摘要（同 expert 会话的上下文压缩思路）。
+       以前 prompt 只取最近 12 条，第一轮说清楚的背景与约束被静默丢掉。 */
+    const compacted = await compactAssistHistory({ llm, messages, provider, model })
+    const prompt = requirementAssistPrompt({ mode, messages, context, title: body.title, attachments, digest: compacted.digest })
     // 与 studio_requirement_assist 工具共用同一份调用与拼装（issue #148 第 5 条）。
     const out = await streamAssistReply({ llm, prompt, mode, provider, model })
     if (out.ok !== true) {
       host.sendJson(res, 502, { ok: false, error: out.failure, provider, model })
       return true
     }
-    host.sendJson(res, 200, { ok: true, reply: out.reply, provider, model, mode, truncated: out.truncated === true })
+    host.sendJson(res, 200, { ok: true, reply: out.reply, provider, model, mode, truncated: out.truncated === true, compacted: compacted.compacted, compactedTurns: compacted.dropped })
     return true
   }
   if (method === 'POST' && route === '/requirement/review') {

@@ -18,7 +18,7 @@ import { mineSkillFromCard } from './skill-mine.js'
 import { removeTaskComment, updateTaskComment } from './comments.js'
 import { resolveRequirement, requirementRefHint, reviewRequirement, saveTaskDesign } from './reviews.js'
 import { appendRequirementComment, removeRequirementComment, updateRequirementComment } from './requirement-comments.js'
-import { assistMessages, buildRequirementContext, requirementAssistPrompt, streamAssistReply } from './requirement-assist.js'
+import { assistMessages, buildRequirementContext, compactAssistHistory, requirementAssistPrompt, streamAssistReply } from './requirement-assist.js'
 import { splitRequirement } from './split.js'
 import { appendPointAcceptance } from './acceptance.js'
 import { skillUsage, skillUsageLine } from './skill-usage.js'
@@ -319,8 +319,7 @@ export function registerTools(ctx, store) {
     parameters: { id: { type: 'string', required: true, description: '需求 id' } },
     async execute(args) {
       await store.ready
-      const snapshot = store.snapshot()
-      const target = resolveRequirement(snapshot, args.id)
+      const snapshot = store.snapshot(), target = resolveRequirement(snapshot, args.id)
       if (target === undefined) throw new Error(requirementRefHint(snapshot, args.id))
       const rollup = requirementRollup(snapshot, target.id)
       if (rollup === undefined) throw new Error(requirementRefHint(snapshot, args.id))
@@ -401,8 +400,7 @@ export function registerTools(ctx, store) {
       by: { type: 'string', description: '谁说的（你的专家名或人名）。' },
     },
     async execute(args) {
-      const action = String(args.action ?? 'add')
-      const by = String(args.by ?? '人').slice(0, 60)
+      const action = String(args.action ?? 'add'), by = String(args.by ?? '人').slice(0, 60)
       const written = await store.mutate(state => {
         const requirement = resolveRequirement(state, String(args.id ?? ''))
         if (requirement === undefined) throw new Error(requirementRefHint(state, String(args.id ?? '')))
@@ -549,15 +547,18 @@ export function registerTools(ctx, store) {
       const mode = String(args.mode ?? 'chat') === 'draft' ? 'draft' : 'chat'
       const state = store.snapshot()
       const context = buildRequirementContext(state, String(args.project ?? ''))
-      const prompt = requirementAssistPrompt({ mode, messages, context, title: String(args.title ?? '') })
       const selection = host.getDefaultModel() ?? {}
       const provider = String(selection.provider ?? 'deepseek-official')
       const model = String(selection.model ?? FALLBACK_AGENT_MODEL)
+      /* 与面板同一条压缩策略：超过 12 轮的更早对话提炼成摘要，不再静默丢掉。 */
+      const compacted = await compactAssistHistory({ llm, messages, provider, model })
+      const prompt = requirementAssistPrompt({ mode, messages, context, title: String(args.title ?? ''), digest: compacted.digest })
       const out = await streamAssistReply({ llm, prompt, mode, provider, model })
       if (out.ok !== true) throw new Error(out.failure)
-      return out.truncated === true
+      const head = compacted.compacted === true ? `（较早的 ${compacted.dropped} 轮对话已自动压缩成摘要）\n\n` : ''
+      return head + (out.truncated === true
         ? `${out.reply}\n\n（回答被截断：输出达到上限，可以再发「继续」或把资料分段发）`
-        : out.reply
+        : out.reply)
     },
   }))
 

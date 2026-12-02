@@ -136,3 +136,37 @@ test('对话澄清：draft 上限更宽；一个字都没吐出来时给一句�
   assert.ok(Number(saw.maxTokens) >= 8000, 'draft 上限要够写一份 PRD：' + saw.maxTokens)
   assert.match(out.failure, /输出上限/)
 })
+
+test('对话澄清：超过 12 轮时只把更早的轮次交去压缩', async () => {
+  const { ASSIST_VERBATIM_TURNS, assistDigestSource } = await import('../src/host/requirement-assist.js')
+  const messages = Array.from({ length: 15 }, (_, index) => ({ role: index % 2 === 0 ? 'user' : 'assistant', content: '第' + index + '轮' }))
+  assert.equal(assistDigestSource(messages.slice(0, ASSIST_VERBATIM_TURNS)).length, 0, '12 轮以内不压缩')
+  const older = assistDigestSource(messages)
+  assert.equal(older.length, 3, '只压超出的最老几轮')
+  assert.equal(older[0].content, '第0轮')
+})
+
+test('对话澄清：自动压缩早期轮次，摘要进 prompt（失败时退回确定性摘录）', async () => {
+  const { compactAssistHistory, requirementAssistPrompt } = await import('../src/host/requirement-assist.js')
+  const messages = Array.from({ length: 15 }, (_, index) => ({ role: 'user', content: '第' + index + '轮：关键约束' }))
+  const llm = {
+    stream: async function* () {
+      yield { type: 'text-delta', text: '- 已确认：一期只做 mock，不接真实第三方' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const out = await compactAssistHistory({ llm, messages, provider: 'p', model: 'm' })
+  assert.equal(out.compacted, true)
+  assert.equal(out.dropped, 3)
+  assert.match(out.digest, /不接真实第三方/)
+  const prompt = requirementAssistPrompt({ mode: 'chat', messages, context: '', digest: out.digest })
+  assert.match(prompt, /更早的对话（自动压缩的摘要/, '摘要要进 prompt')
+  assert.match(prompt, /最近几轮为准/, '要写清冲突时的优先级')
+  assert.doesNotMatch(prompt, /第0轮/, '被压缩的轮次不再原文出现')
+
+  const broken = { stream: async function* () { throw new Error('模型挂了') } }
+  const fallback = await compactAssistHistory({ llm: broken, messages, provider: 'p', model: 'm' })
+  assert.equal(fallback.compacted, true)
+  assert.equal(fallback.fallback, true, '压缩失败要退回确定性摘录，不能静默丢事实')
+  assert.match(fallback.digest, /第0轮/)
+})
