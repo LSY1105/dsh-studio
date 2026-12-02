@@ -1,5 +1,17 @@
 # 更新日志
 
+## [0.25.4] — 2026-12-02
+
+### 改：没配远程仓库，也能用本地 git 做 worktree 隔离
+
+以前卡级 worktree 只认项目/服务上配的「本机代码目录」；没配就直接跳过——隔离没生效，并发也上不去（用户：未配置远程 GitLab 仓库时，本地 git 也应该能做 worktree）。
+
+现在 `worktreeRepoFor` 三档选择：服务/项目本机代码目录 → 兜底工作区（`agents.workspaceDir`，默认 `~/dsh-workspace`）→ 都没有才跳过。**只要那个目录本身是本地 git 仓库，就能 `git worktree`，不需要远程仓库**；不是 git 仓库时把原因写清楚。卡级 worktree 与需求共享 worktree 两条路径共用同一口径，worktree 记录里带 `fallback: true`。
+
+### 验证
+
+- `npm test` **933 通过 / 1 跳过**（新增 `worktreeRepoFor` 三档用例）；\`verify:pages\` 59 项；产物一致。
+
 ## [0.25.3] — 2026-12-02
 
 ### 改：拆卡默认并行（不再把 p2 串在 p1 后面）
