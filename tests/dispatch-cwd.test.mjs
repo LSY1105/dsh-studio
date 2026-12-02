@@ -150,3 +150,13 @@ test('派单目录：按需求分组但研发卡并发时，仍给研发卡单�
   assert.equal(plan.dir, '/repos/order-api/.agents/worktrees/DEV-001-abc12345')
   assert.equal(plan.title, '订单中心 · REQ-2026-001 · DEV-001', '并发研发卡的标题要能区分')
 })
+
+test('worktreeRepoFor：服务/项目配了本机代码目录就用它；没配退回兜底工作区（不需要远程仓库）', async () => {
+  const { worktreeRepoFor } = await import('../src/host/dispatch-cwd.js')
+  assert.deepEqual(worktreeRepoFor(CONFIG, CONFIG.projects[0], undefined), { repo: '/repos/order', fallback: false })
+  assert.deepEqual(worktreeRepoFor(CONFIG, CONFIG.projects[0], { repoPath: '/repos/order-api' }), { repo: '/repos/order-api', fallback: false }, '服务优先')
+  // 都没配：退回 agents.workspaceDir（默认 ~/dsh-workspace），只要它是本地 git 就能隔离
+  const noRepo = { agents: { workspaceDir: '/tmp/ws' } }
+  assert.deepEqual(worktreeRepoFor(noRepo, { name: '无仓库项目' }, undefined), { repo: '/tmp/ws', fallback: true })
+  assert.equal(worktreeRepoFor({ agents: {} }, { name: '无仓库项目' }, undefined).repo.endsWith('dsh-workspace'), true, '没配 workspaceDir 用默认目录')
+})

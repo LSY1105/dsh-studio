@@ -38,6 +38,22 @@ export function worktreeBaseFor(config, repo) {
 }
 
 /**
+ * worktree 用哪个仓库：服务 / 项目配的「本机代码目录」优先；
+ * **都没配时退回兜底工作区目录**（`agents.workspaceDir`，默认 ~/dsh-workspace）——
+ * 只要那个目录本身是本地 git 仓库，就能直接 `git worktree` 隔离，**不需要远程仓库**
+ * （2026-12-02 用户：没配远程 GitLab 时，本地 git 也应该能做 worktree 隔离）。
+ *
+ * 注意：这里只挑路径，不判断是不是 git 仓库——调用方会 probe，不是 git 就带原因跳过，
+ * 不会把会话扔进一个非仓库目录里假装隔离。
+ */
+export function worktreeRepoFor(config, project, service) {
+  const configured = String(service?.repoPath ?? '').trim() || String(project?.repoPath ?? '').trim()
+  if (configured !== '') return { repo: configured, fallback: false }
+  const fallback = String(config?.agents?.workspaceDir ?? '').trim() || join(homedir(), 'dsh-workspace')
+  return { repo: fallback, fallback: true }
+}
+
+/**
  * 一张卡对应的业务项目与服务：卡上没挂项目时退回它所属需求的项目。
  * 服务按卡上的 service 找；项目只有一个服务时视为那张卡的服务。
  * 返回 undefined 的 project 表示这条卡不属于任何项目（不报错，调用方自己兜底）。
