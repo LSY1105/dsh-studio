@@ -3,7 +3,6 @@
 
 import { COVERAGE_TARGET, coverageStrength, draftCasesFromCriteria, isExecutable, normalizeCaseTitle, stripExecutableMarker } from './case-strength.js'
 import { gapMessage, needsTierPlan, sanitizeTier, testPlanSummary } from './test-plan.js'
-import { isAiSignoff } from './intervention.js'
 import { pointAcceptanceGap } from './acceptance.js'
 import { BLOCK_UNTIL, blockUntilMet } from './block-until.js'
 import { reviewGate } from './quality.js'
@@ -788,7 +787,11 @@ export function qualitySummary(state, task) {
 }
 
 /**
- * 卡能不能进「已完成」：验收清单全勾、没有失败用例、不处在阻塞中、并且有人签字。
+ * 卡能不能进「已完成」：验收清单全勾、用例全过、不处在阻塞中、子卡收口、项目检查通过、代码评审有结论。
+ *
+ * **不再要求人签字**（2026-12-02 用户决定）：所有可验项都有标准时，卡可以自动收口
+ * （`src/host/auto-accept.js` 由派单 tick 判），人仍可以手动推、打回或 override。
+ * 需求级验收签字保留（整条需求交付的责任锚点，见 requirement-gate.js）。
  * 没过就抛错，除非显式带 override 理由（会记进状态历史）。
  */
 /** structuredClone 抛「Cannot clone object of unsupported type」时的兜底：
@@ -799,14 +802,13 @@ const safeClone = value => {
 }
 
 /**
- * 子卡闸门：一张卡只要有子卡（缺陷卡、拆出来的卡），就必须**所有子卡都完成并且都签过字**，
- * 才允许主卡验收签收。
+ * 子卡闸门：一张卡只要有子卡（缺陷卡、拆出来的卡），就必须**所有子卡都完成**，才允许主卡收口。
  *
  * 真机场景（2026-11-23）：主卡 REQ-2026-007-4 被要求签字时，它的子卡 BUG-038 还在待验收、
  * 用例刚复跑通过、字也没签——用户签了主卡，等于在 bug 还开着的时候就验收了。
- * 规则改成：主卡的签字要等子卡全部收口。
+ * 规则改成：主卡要等子卡全部收口。（2026-12-02 起卡级不再要求人签字，这里只判「子卡完成」。）
  */
-export function childSignoffBlockers(state, task) {
+export function childTaskBlockers(state, task) {
   const parentId = String(task?.id ?? '')
   if (parentId === '') return []
   const children = (state?.tasks ?? []).filter(item => String(item.parent ?? '') === parentId)
@@ -815,11 +817,7 @@ export function childSignoffBlockers(state, task) {
   const blockers = []
   const pending = children.filter(item => item.status !== 'done')
   if (pending.length > 0) {
-    blockers.push(`还有 ${pending.length} 张子卡没完成（${pending.slice(0, 3).map(name).join('、')}）：子卡没过不许签收主卡`)
-  }
-  const unsigned = children.filter(item => item.status === 'done' && (item.signoff === undefined || item.signoff === null))
-  if (unsigned.length > 0) {
-    blockers.push(`还有 ${unsigned.length} 张子卡没验收签字（${unsigned.slice(0, 3).map(name).join('、')}）：先签子卡再签主卡`)
+    blockers.push(`还有 ${pending.length} 张子卡没完成（${pending.slice(0, 3).map(name).join('、')}）：子卡没过不许收口主卡`)
   }
   return blockers
 }
@@ -848,11 +846,10 @@ export function taskExitGate(state, task) {
   // CI 门禁：真跑过流水线且失败，不允许收口（没接 GitLab 时这个字段是空的，不会误伤）。
   if (task.gitlabMR?.pipeline?.status === 'failed') blockers.push(`CI 流水线没通过：${task.gitlabMR.pipeline.id ? `#${task.gitlabMR.pipeline.id}` : '最近一次运行'}`)
   if (task.blocked !== undefined && task.blocked !== null && !blockUntilMet(task, state?.tasks ?? [])) blockers.push('这张卡还挂着阻塞标记')
-  /* 子卡没完成 / 没签字时，主卡连「要人签字」都不该提——先收口子卡。 */
-  blockers.push(...childSignoffBlockers(state, task))
-  if (task.signoff === undefined || task.signoff === null) blockers.push('还没有验收签字')
-  // AI 不能代签：自己验、自己签、自己推到完成，等于验收这一环没人看过。
-  else if (isAiSignoff(task.signoff, state.config)) blockers.push(`验收签字是 AI 写的（${task.signoff.by}）：卡准出要人签。让人签一次，或者走 override 写明为什么这次可以例外`)
+  /* 子卡没完成时主卡不许收口。 */
+  blockers.push(...childTaskBlockers(state, task))
+  /* 卡级不再要求人签字（2026-12-02）：所有可验项都过就可以收口，自动验收记录由 tick 写
+     （见 auto-accept.js）。历史签字留作追溯，不再参与判定。 */
   if (cases.length === 0) {
     /* 用例闸门（config.caseGate，默认开）：代码/测试类的卡一条用例都没有，就不许收口。
        以前这里只是 warning —— 真机 20 张到过验收的卡里有 6 张零用例，门禁没拦，

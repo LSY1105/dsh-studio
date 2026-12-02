@@ -2524,3 +2524,23 @@ pressure/overflow 触发词、失败不抛、0 token 不写历史、自愈只扫
 **验证**：线上台账副本算出 7 张被拦（与工作台数字一致）；`npm test` 926（925 通过 / 1 跳过，本地 + `TZ=UTC`）；
 新增 3 条契约测试（exitGate 只在两列下发且数与工作台一致 / 其余筛选逐条对账 / 看板不再读 `task.gate`）；
 `verify:pages` 56 项通过、`pageerror 0`。
+
+## 2026-12-02：卡级验收改成自动收口，不再要人签字
+
+**用户决定**：卡上每一项都有标准（清单/用例/交付物/项目检查/评审/子卡），再让人写一句结论等于把签字变成形式——
+线上 5 条人签里有 4 条写的是「确认 / OK」。要求：全绿自动完成，卡片上不要有人签字。
+这推翻了 `docs/product.md` 暂缓 #1 里「自动签字」的原始判断（当时理由是「AI 签的字不算签过，放开等于 7 道门变装饰」）。
+
+**改法**：
+
+- `taskExitGate` 去掉「没有签字 / AI 签字」两条 blocker；`childSignoffBlockers` 改名 `childTaskBlockers`，只判子卡完成。
+- 新增 `src/host/auto-accept.js`：`shouldAutoComplete`（只收待验收、准出全绿、无阻塞、无在跑会话/槽位）+
+  `autoAcceptNote`（清单 x/y、用例 pass/executable、交付物可读数、评审结论）+ `runAutoComplete`（落库：状态 done、
+  `signoff { by:'系统', actorKind:'system', source:'auto' }`、历史「自动验收：…」、派单印记复位）。
+- 派单 tick 在「自动派单开没开」之前调它（关掉派单也照收口），收口后重取快照再派单，避免把刚完成的卡又派一遍。
+- 抽屉去掉签字输入与「签字确认 / 以我的身份重新签字」；只读展示「自动验收 · 时间 · 摘要」；子卡改成常驻清单（`data-child-cards`）。
+- `intervention.js` 新增 `system` 来源：自动验收不算人工介入（`actorKind=system` / 名字「系统」）。
+- 需求级签字保持不变（`requirement-gate.js` 仍拦「没有需求签字 / AI 签字」）。
+
+**验证**：`npm test` 927（926 通过 / 1 跳过）；新增自动验收单测（触发条件、证据摘要、落库与幂等）；
+`pnpm build` 产物一致；`verify:pages` 通过（含「准出被拦 → 看板」探针）；真机重启后待验收卡自动进「已完成」并由账本核对。

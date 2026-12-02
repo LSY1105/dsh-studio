@@ -14,6 +14,7 @@ import { COLLABORATION_BRIEF, rolePlaybookFor } from './role-playbooks.js'
 import { compactTight, compactionAvailability, dispatcherDeps, healContexts } from './context-runtime.js'
 import { planDispatch } from './dispatch-order.js'
 import { emitEvent } from './events.js'
+import { runAutoComplete } from './auto-accept.js'
 import { loadTeamMemory, teamMemoryBlock } from './team-memory.js'
 import { STUDIO_WORKSPACE_TITLE, dispatchDirFor, projectContext, workspaceAttachPlan } from './dispatch-cwd.js'
 import { mkdir, readdir, rename, stat } from 'node:fs/promises'
@@ -229,8 +230,7 @@ export function columnCandidates(config, column, domain) {
   if (raw === undefined || raw === null) return []
   // 角色位展开成「同角色的一组人」，再交给候选池策略挑。
   if (Array.isArray(raw.members)) {
-    const out = []
-    const seen = new Set()
+    const out = [], seen = new Set()
     for (const member of raw.members) {
       if (member?.kind === 'role') {
         for (const expert of roleCandidates(config, String(member.id ?? ''), domain)) {
@@ -860,7 +860,8 @@ export class Dispatcher {
     // 多实例部署时同一张卡只能被一个进程派出去：抢不到租约就跳过这一轮。
     if (!claimDispatchLock(this.store)) return
     await this.escalateOverdue()
-    const state = this.store.snapshot()
+    let state = this.store.snapshot()
+    if ((await runAutoComplete(this, state, host.taskExitGate)) > 0) state = this.store.snapshot() // 自动验收：准出全绿就收口
     const cfg = state.config.agents
     if (!cfg.enabled) return
     // 卡被删掉后，替它跑着的槽位要自己收回来，否则并发名额会被幽灵会话占死。
@@ -873,8 +874,7 @@ export class Dispatcher {
     }
     // 并发只有在「每张卡一个 worktree」时才安全：隔离是 none 时多张卡会在同一目录互相覆盖。
     // effectiveConcurrency 会把这种组合的有效并发降到 1，并把原因留在状态里（不静默）。
-    const concurrency = effectiveConcurrency(cfg)
-    const limit = concurrency.limit
+    const concurrency = effectiveConcurrency(cfg), limit = concurrency.limit
     if (concurrency.capped === true && this.lastConcurrencyWarning !== concurrency.reason) {
       this.lastConcurrencyWarning = concurrency.reason
       this.note(concurrency.reason)

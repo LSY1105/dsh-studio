@@ -377,7 +377,6 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
   const testPlanGaps = parts !== null && parts.plan !== null && parts.plan !== undefined && Array.isArray(parts.plan.gaps) ? parts.plan.gaps : []
   const testRuns = parts !== null && Array.isArray(parts.testRuns) ? parts.testRuns : (Array.isArray(task.testRuns) ? task.testRuns : [])
   const [gate, setGate] = React.useState(null)
-  const [gateNote, setGateNote] = React.useState('')
   const casePass = caseSum.pass
   const caseFail = caseSum.fail
   const caseSkip = cases.filter(item => item.result === 'skip').length
@@ -566,15 +565,6 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
     try {
       const out = await api('/task/gate', { id: task.id })
       setGate(out.gate)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) } finally { setBusy(false) }
-  }
-  const signOff = async (action) => {
-    setBusy(true); setError(null)
-    try {
-      const out = await api('/task/signoff', { id: task.id, action, note: gateNote, by: currentUser() })
-      setGateNote('')
-      setGate(out.gate ?? null)
-      await onChanged()
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) } finally { setBusy(false) }
   }
   const send = async () => {        if (comment.trim().length === 0) return
@@ -1397,8 +1387,8 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
       ),
     ),
   )
-  /* 子卡没到「已完成」时主卡签不了（服务端会拒）——按钮上先说清楚，别等人点了才发现没反应。 */
-  const pendingChildren = (state.tasks ?? []).filter(item => String(item.parent ?? '') === String(task.id ?? '') && item.status !== 'done')
+  /* 子卡清单：子卡没完成时主卡收不了口；抽屉里直接给「打开」按钮，省得回看板找。 */
+  const childCards = (state.tasks ?? []).filter(item => String(item.parent ?? '') === String(task.id ?? ''))
   /* 子卡按钮上要显示它现在的列名；这个 helper 在合并时被丢掉过一次（只剩调用），
      结果一开抽屉就 ReferenceError → 整页「工作空间渲染失败」。 */
   const statusLabelOf = id => (state.statuses ?? []).find(item => item.id === id)?.label ?? String(id ?? '')
@@ -2123,7 +2113,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
       ),
       h(Section, { pane: 'overview', current: pane, id: 'gate' },
         h(SectionHead, null, '准出检查',
-          h('span', { className: HINT }, '进「已完成」之前必须过这一关：清单全勾、没有失败用例、不在阻塞、有人签字')),
+          h('span', { className: HINT }, '进「已完成」之前必须过这一关：清单全勾、用例全过、不在阻塞、子卡收口、项目检查通过。全绿后会自动进「已完成」，也可以手动推')),
         h('div', { className: SECTION_BODY },
           gate === null
             ? h('div', { className: ROW, style: { gap: 8, alignItems: 'center' } },
@@ -2141,63 +2131,24 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                 (gate.warnings ?? []).map(line => h('div', { key: line, className: 'text-caption-1-regular text-text-secondary', 'data-kind': 'warn' }, `${line}`)),
                 (gate.blockers ?? []).length === 0 && (gate.warnings ?? []).length === 0
                   ? h('div', { className: HINT }, '没有遗留项。') : null),
-          task.signoff === null || task.signoff === undefined
-            ? h('div', { className: C2 },
-                h('div', { className: ROW, style: { gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-                  h(TextField, {
-                    style: { flex: '1 1 260px' },
-                    value: gateNote,
-                    placeholder: '验收签字：验了什么、遗留什么',
-                    onChange: event => setGateNote(event.target.value),
-                  }),
-                  h(Button, {
-                    variant: 'primary',
+          /* 卡级不再要求人签字（2026-12-02）：准出全绿由派单 tick 自动收口。
+             这里只展示「自动验收」记录（凭什么算完成），旧的 AI/人工签字留在历史里。 */
+          String(task.signoff?.actorKind ?? '') === 'system'
+            ? h('div', { className: 'flex min-w-0 flex-col gap-1 rounded-xl bg-background-secondary-default p-3 text-caption-1-regular text-text-primary', 'data-drawer-signoff': '', 'data-signoff-actor': 'system' },
+                h('span', { className: 'min-w-0 break-words' }, `自动验收 · ${fmtTime(task.signoff.at)}：${task.signoff.note || '准出全绿'}`))
+            : null,
+          childCards.length === 0
+            ? null
+            : h('div', { className: 'flex min-w-0 flex-col gap-2 rounded-xl bg-background-secondary-default p-3', 'data-child-cards': '' },
+                h('div', { className: HINT }, `${childCards.length} 张子卡：子卡没完成时主卡收不了口`),
+                h('div', { className: 'flex flex-wrap items-center gap-2' },
+                  childCards.map(item => h(Button, {
+                    key: item.id,
+                    variant: 'secondary',
                     size: 'sm',
-                    /* 空结论点下去服务端会 400「验收签字要写一句结论」，人只会觉得“点了没反应”，所以先禁用。 */
-                    disabled: busy || pendingChildren.length > 0 || gateNote.trim() === '',
-                    title: pendingChildren.length > 0 ? '先收口子卡' : (gateNote.trim() === '' ? '先写一句验收结论' : '以你本人的身份签字（AI 代签不计入）'),
-                    onClick: () => void signOff('sign'),
-                  }, '签字确认')),
-                gateNote.trim() === '' && pendingChildren.length === 0
-                  ? h('div', { className: HINT, 'data-signoff-hint': '' }, '先在上面写一句验收结论（验了什么、遗留什么），「签字确认」才会亮。')
-                  : null,
-                pendingChildren.length > 0
-                  ? h('div', { className: 'flex min-w-0 flex-col gap-1 rounded-lg bg-background-secondary-default p-2', 'data-pending-children': '' },
-                      h('div', { className: 'text-caption-1-regular text-text-warning-primary' }, '子卡没到「已完成」之前主卡签不了。做法：打开下面那张子卡，点它顶部的「推进到「已完成」」。'),
-                      h('div', { className: 'flex flex-wrap items-center gap-2' },
-                        pendingChildren.map(item => h(Button, {
-                          key: item.id,
-                          variant: 'secondary',
-                          size: 'sm',
-                          disabled: typeof onOpenTask !== 'function',
-                          onClick: () => { if (typeof onOpenTask === 'function') onOpenTask(item.id) },
-                        }, `打开 ${item.code || item.id}（${statusLabelOf(item.status)}）`))))
-                  : null,
-                error !== null ? h('div', { className: ERR_TEXT, 'data-signoff-error': '' }, error) : null)
-            : h('div', { className: 'flex min-w-0 flex-col gap-2 rounded-xl bg-background-secondary-default p-3 text-caption-1-regular text-text-primary', 'data-drawer-signoff': '', 'data-signoff-actor': String(task.signoff.actorKind ?? '') },
-                h('div', { className: 'flex min-w-0 flex-wrap items-center justify-between gap-2' },
-                  h('span', { className: 'min-w-0 break-words' }, `${task.signoff.by} 于 ${fmtTime(task.signoff.at)} 签字：${task.signoff.note}`),
-                  h(Button, { variant: 'ghost', size: 'sm', onClick: () => void signOff('clear') }, '取消签字')),
-                ['agent', 'ai'].includes(String(task.signoff.actorKind ?? ''))
-                  ? h('div', { className: C2, 'data-ai-signoff': '' },
-                    h('span', { className: 'text-caption-1-regular text-text-warning-primary' }, '这是 AI 代签（actorKind=agent）：准出只认人工签字。在下面写一句结论直接签即可覆盖这条——两条都会留在历史里，不用先点「取消签字」。'),
-                    h('div', { className: C1 },
-                      h(TextField, {
-                        style: { flex: '1 1 220px' },
-                        value: gateNote,
-                        placeholder: '验收签字：验了什么、遗留什么',
-                        'aria-label': '覆盖 AI 签字：验收结论',
-                        onChange: event => setGateNote(event.target.value),
-                      }),
-                      h(Button, {
-                        variant: 'primary',
-                        size: 'sm',
-                        disabled: busy || gateNote.trim() === '',
-                        title: gateNote.trim() === '' ? '先写一句验收结论' : '以你本人的身份签字（会覆盖上面那条 AI 签字）',
-                        'data-signoff-override': '',
-                        onClick: () => void signOff('sign'),
-                      }, '以我的身份重新签字')))
-                  : null),
+                    disabled: typeof onOpenTask !== 'function',
+                    onClick: () => { if (typeof onOpenTask === 'function') onOpenTask(item.id) },
+                  }, `打开 ${item.code || item.id}（${statusLabelOf(item.status)}）${item.status === 'done' ? ' ✓' : ''}`)))),
         ),
       ),
       /* 重复缺陷：以前卡面只显示一个「重复」徽标，人想标重复只能去调工具。

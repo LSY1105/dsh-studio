@@ -34,11 +34,14 @@ function listOf(one, many) {
 /** 签字是谁签的：优先读写入时记下的 actorKind，没有才回落到按名字判断。 */
 function signKind(sign, config = null) {
   const kind = String(sign?.actorKind ?? '')
-  // 'ai' 是早期写法，统一按 agent 对待：签字只分「人签的」和「AI 签的」。
+  // 'ai' 是早期写法，统一按 agent 对待：签字分「人签的 / AI 签的 / 系统自动的」。
   if (kind === 'ai' || kind === 'agent') return 'agent'
   if (kind === 'human') return 'human'
+  if (kind === 'system') return 'system'
   // 回落到名字判断时也走同一个函数（不再有第二套口径）
-  return signoffActorKind(sign?.by, config) === 'ai' ? 'agent' : 'human'
+  const fallback = signoffActorKind(sign?.by, config)
+  if (fallback === 'ai') return 'agent'
+  return fallback === 'system' ? 'system' : 'human'
 }
 
 export function actorKind(name) {
@@ -67,9 +70,13 @@ export function expertNames(config) {
  * expertNames(config).includes(by) —— 于是「产品经理」这类专家名被记成 human，
  * 闸门却判 AI，记录与结论互相矛盾（issue #15）。
  */
+/** 系统自己写的记录（自动验收等）：既不是人，也不是 AI。 */
+const SYSTEM_ACTORS = new Set(['系统', 'system'])
+
 export function signoffActorKind(name, config) {
   const text = String(name ?? '').trim()
   if (text === '') return 'unknown'
+  if (SYSTEM_ACTORS.has(text)) return 'system'
   if (isAiActor(text)) return 'ai'
   if (expertNames(config).includes(text)) return 'ai'
   return 'human'
@@ -96,6 +103,8 @@ const ROLE_LABELS = new Set(['产品', '产品经理', '架构师', '开发', '�
 export function actorOf(name, kind, config) {
   const text = String(name ?? '').trim()
   const declared = String(kind ?? '').trim()
+  // 系统自己的记录（自动验收）：既不是人也不是 AI，别把它算成人工介入。
+  if (declared === 'system' || SYSTEM_ACTORS.has(text)) return 'system'
   // 名字的证据优先于「显式写了 human」这条：早期把专家名判成 human 的记录都挂在这里，
   // 否则 AI 自己签的字、自己发的评论会一直冒充人工介入（和 isAiSignoff 保持一致）。
   if (text !== '' && (isAiActor(text) || expertNames(config).includes(text))) return 'ai'
