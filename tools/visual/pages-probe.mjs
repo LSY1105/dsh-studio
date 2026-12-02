@@ -419,6 +419,9 @@ try {
   const drawerUnnamed = drawerAx.nodes.filter(node => !node.ignored && AX_ROLES.has(node.role?.value) && String(node.name?.value ?? '').trim() === '').map(node => node.role.value)
   check('卡片抽屉的 dialog 有名称', dialogs.length > 0 && String(dialogs[0].name?.value ?? '').trim() !== '', (dialogs[0]?.name?.value ?? '没有 dialog'))
   check('卡片抽屉交互节点都有可访问名称', drawerUnnamed.length === 0, drawerUnnamed.slice(0, 6).join(','))
+  /* 删卡入口：以前 remove() 只有定义、没有按钮，用户根本找不到删卡的地方。 */
+  const deleteEntry = await page.evaluate(() => document.querySelector('[data-dsh-studio] [data-task-delete]') !== null)
+  check('卡片抽屉有「删除这张卡」入口', deleteEntry)
   // 800px 回归：中窄屏顶栏动作区必须换行，页面不能横向溢出（920px 断点的守门）
   await page.setViewport({ width: 800, height: 1000 })
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 })

@@ -3031,6 +3031,22 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
         )
       })(),
       ),
+      /* 删卡入口：`remove()` 之前只有定义、没有按钮（2026-12-02 用户「看不到删卡的地方」——
+         一个 refactor 把唯一的入口弄丢了）。放在概览最下面，二次确认走 confirmDialog。 */
+      h(Section, { pane: 'overview', current: pane, id: 'danger' },
+        h(SectionHead, null, '危险操作',
+          h('span', { className: HINT }, '删除后不可恢复：卡片会从看板与需求里消失')),
+        h('div', { className: SECTION_BODY },
+          h(Button, {
+            variant: 'danger',
+            size: 'sm',
+            disabled: busy,
+            'data-task-delete': '',
+            title: '删除这张卡（会二次确认）',
+            onClick: () => void remove(),
+          }, '删除这张卡'),
+        ),
+      ),
       h(Section, { pane: 'discuss', current: pane, id: 'comments' },
         h(SectionHead, null, `评论（${commentTotal}）`, h('span', { className: HINT }, '最新的在最上面')),
         commentTotal === 0
