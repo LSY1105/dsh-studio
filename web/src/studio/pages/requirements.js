@@ -1479,21 +1479,29 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
             ),
           ),
               (() => {
-                const raw = matrix.points ?? []
+                /* 历史/降级数据里，功能点可能没有 cards / cases / acceptance（老服务或导入数据）：
+                   以前行内直接读 point.cards.length，一渲染就整页「渲染失败」。这里统一补空形状。 */
+                const raw = (matrix.points ?? []).map(point => ({
+                  ...point,
+                  cards: Array.isArray(point.cards) ? point.cards : [],
+                  acceptance: Array.isArray(point.acceptance) ? point.acceptance : [],
+                  cases: { total: 0, pass: 0, fail: 0, pending: 0, stale: 0, ...(point.cases ?? {}) },
+                }))
                 const query = matrixQuery.trim().toLowerCase()
                 const points = raw.filter(point => {
                   if (matrixOnlyOpen === true && point.covered === true) return false
                   if (query === '') return true
-                  const hay = [point.id, point.title, ...(point.acceptance ?? []).map(item => String(item.text ?? ''))].join(' ').toLowerCase()
+                  const hay = [point.id, point.title, ...point.acceptance.map(item => String(item.text ?? ''))].join(' ').toLowerCase()
                   return hay.includes(query)
                 })
                 return h(React.Fragment, null,
                   h('div', { className: 'mb-2 flex min-w-0 flex-wrap items-center gap-2', 'data-matrix-filter': '' },
                     h('div', { className: 'w-64 max-w-full' },
                       h(TextField, { value: matrixQuery, placeholder: '按编号 / 功能点 / 验收条件筛…', 'aria-label': '筛功能点', onChange: event => setMatrixQuery(event.target.value) })),
-                    h('label', { className: 'flex cursor-pointer items-center gap-1 text-caption-1-regular text-text-secondary' },
-                      h(CheckField, { checked: matrixOnlyOpen, onChange: event => setMatrixOnlyOpen(event.target.checked) }),
-                      h('span', {}, '只看未覆盖')),
+                    /* 不要再套 <label>：CheckField（BoardUI Checkbox）自己会渲染 label，
+                       嵌套 label 会让一次点击触发两次 toggle（勾上又弹回）。 */
+                    h('div', { className: 'flex items-center gap-1 text-caption-1-regular text-text-secondary' },
+                      h(CheckField, { checked: matrixOnlyOpen, onChange: event => setMatrixOnlyOpen(event.target.checked) }, '只看未覆盖')),
                     h('span', { className: HINT, 'data-matrix-count': points.length }, `显示 ${points.length} / ${raw.length}`),
                     matrixQuery !== '' || matrixOnlyOpen === true
                       ? h(Button, { variant: 'ghost', size: 'xs', onClick: () => { setMatrixQuery(''); setMatrixOnlyOpen(false) } }, '清除筛选')
