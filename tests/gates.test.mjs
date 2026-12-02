@@ -119,32 +119,28 @@ test('设计闸门关着时，推进到闸门列要在历史里留痕（不拦�
   }
 })
 
-test('子卡没完成/没签字时，主卡不许签收（childSignoffBlockers）', async () => {
-  const { childSignoffBlockers, taskExitGate } = await import('../src/host/executor.js')
+test('子卡没完成时，主卡不许收口（childTaskBlockers）；签字不再参与', async () => {
+  const { childTaskBlockers, taskExitGate } = await import('../src/host/executor.js')
   const parent = { id: 'p1', type: 'dev', status: 'accept', checklist: [], cases: [], signoff: null }
   const openBug = { id: 'b1', code: 'BUG-001', parent: 'p1', status: 'accept', signoff: null }
   const state = (tasks) => ({ tasks, config: {}, requirements: [] })
 
   // 子卡还在待验收 → 拦
-  let blockers = childSignoffBlockers(state([parent, openBug]), parent)
+  let blockers = childTaskBlockers(state([parent, openBug]), parent)
   assert.equal(blockers.length, 1)
   assert.match(blockers[0], /1 张子卡没完成.*BUG-001/)
 
-  // 子卡完成但没签字 → 也拦
-  blockers = childSignoffBlockers(state([parent, { ...openBug, status: 'done', signoff: null }]), parent)
-  assert.equal(blockers.length, 1)
-  assert.match(blockers[0], /没验收签字/)
-
-  // 子卡完成且签过 → 放行
-  blockers = childSignoffBlockers(state([parent, { ...openBug, status: 'done', signoff: { by: '人', at: 1, note: 'ok' } }]), parent)
+  // 子卡完成、没签字 → 放行（2026-12-02 起卡级不再要求人签字）
+  blockers = childTaskBlockers(state([parent, { ...openBug, status: 'done', signoff: null }]), parent)
   assert.deepEqual(blockers, [])
 
   // 没有子卡 → 不拦
-  assert.deepEqual(childSignoffBlockers(state([parent]), parent), [])
+  assert.deepEqual(childTaskBlockers(state([parent]), parent), [])
 
   // 准出门禁里也要出现这一条（agent 读到 gate 就知道该先收口子卡）
-  const gate = taskExitGate(state([{ ...parent, signoff: { by: '人', at: 1, note: 'ok' } }, openBug]), parent)
+  const gate = taskExitGate(state([parent, openBug]), parent)
   assert.ok(gate.blockers.some(line => /子卡没完成/.test(line)), JSON.stringify(gate.blockers))
+  assert.ok(!gate.blockers.some(line => /签字/.test(line)), '准出里不该再出现签字要求：' + JSON.stringify(gate.blockers))
 })
 
 test('同列提交不是一次推进：不清阻塞、不重跑设计/评审门禁', async () => {
@@ -227,4 +223,41 @@ test('设计要求修改时把卡往开发推：改成退回设计列', () => {
   assert.equal(designRedirect(config, { status: 'design', design: rejected }, 'test'), null, '别的列不拦')
   assert.equal(designRedirect(config, { status: 'design', design: approvedDesign }, 'dev'), null, '方案通过就放行')
   assert.equal(designRedirect(config, { status: 'design', design: null }, 'dev'), null, '没设计记录不拦')
+})
+
+test('自动验收：待验收 + 准出全绿就收口，并写系统验收记录', async () => {
+  const { AUTO_ACCEPTOR, autoAcceptNote, runAutoComplete, shouldAutoComplete } = await import('../src/host/auto-accept.js')
+  const card = {
+    id: 't1', code: 'DEV-001', status: 'accept', blocked: null,
+    checklist: [{ done: true }],
+    cases: [{ id: 'c', result: 'pass', http: { url: '/x', expectStatus: 200 } }],
+    artifacts: [{ content: '正文' }],
+    coding: { review: { status: 'approved' } },
+  }
+  assert.equal(shouldAutoComplete(card, { ready: true }), true)
+  assert.equal(shouldAutoComplete({ ...card, status: 'dev' }, { ready: true }), false, '只收「待验收」的卡')
+  assert.equal(shouldAutoComplete(card, { ready: false }), false, '准出没过不收')
+  assert.equal(shouldAutoComplete({ ...card, blocked: { reason: 'x' } }, { ready: true }), false, '阻塞卡不收')
+  assert.equal(shouldAutoComplete(card, { ready: true }, { live: true }), false, '会话还在跑先不动')
+  assert.equal(shouldAutoComplete(card, { ready: true }, { busy: true }), false, '占着槽位先不动')
+  assert.match(autoAcceptNote(card), /清单 1\/1/)
+  assert.match(autoAcceptNote(card), /用例 1\/1 条通过/)
+  assert.match(autoAcceptNote(card), /交付物 1\/1 件可读/)
+
+  const tasks = [{ ...card, history: [] }]
+  const store = { mutate: fn => { fn({ tasks }); return { tasks } } }
+  const engine = { store, busy: () => false, hasLiveSession: () => false, note: () => {} }
+  const exitGate = () => ({ ready: true, blockers: [] })
+  assert.equal(await runAutoComplete(engine, { tasks }, exitGate), 1)
+  assert.equal(tasks[0].status, 'done')
+  assert.equal(tasks[0].signoff.actorKind, 'system')
+  assert.equal(tasks[0].signoff.by, AUTO_ACCEPTOR)
+  assert.match(tasks[0].signoff.note, /清单 1\/1/)
+  assert.ok(tasks[0].history.some(entry => String(entry.note ?? '').startsWith('自动验收')))
+  assert.equal(await runAutoComplete(engine, { tasks }, exitGate), 0, '已完成的卡不重复处理')
+
+  // 人主动停止过（dispatch.state=stopped）的卡：门禁全绿也该收口，别等一个不会回来的会话
+  const stoppedTasks = [{ ...card, id: 't2', history: [], dispatch: { status: 'accept', state: 'stopped', at: 1 } }]
+  const stoppedStore = { mutate: fn => { fn({ tasks: stoppedTasks }); return { tasks: stoppedTasks } } }
+  assert.equal(await runAutoComplete({ ...engine, store: stoppedStore }, { tasks: stoppedTasks }, exitGate), 1, 'stopped 的卡照收')
 })

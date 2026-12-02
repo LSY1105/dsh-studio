@@ -7,7 +7,7 @@ import {
 } from './domain.js'
 import {
   buildDashboard, commentTask, ensureReqFolder, requirementMatrix, requirementProgress, requirementRollup,
-  mutateReqDoc, runSuite, runTaskCases, childSignoffBlockers, runTaskQuality, saveRequirement, syncArtifact, syncRequirementArtifacts, taskExitGate, updateTask,
+  mutateReqDoc, runSuite, runTaskCases, childTaskBlockers, runTaskQuality, saveRequirement, syncArtifact, syncRequirementArtifacts, taskExitGate, updateTask,
 } from './executor.js'
 import { accessAdmins, withAdminFallback } from './access.js'
 import { wantsArtifactSync } from './artifacts.js'
@@ -780,7 +780,7 @@ export function registerTools(ctx, store) {
 
   register(defineStudioTool({
     name: 'studio_task_signoff',
-    description: 'Sign off acceptance for a card (or clear a previous sign-off). A card cannot reach 已完成 without a sign-off unless a human overrides with a reason.',
+    description: 'Optional: record an acceptance note on a card (or clear one). Cards no longer require a human sign-off: a card in 待验收 with a clean exit gate is completed automatically by the dispatcher tick (src/host/auto-accept.js), and that record says 自动验收. Requirement delivery still needs a human sign-off.',
     parameters: {
       id: { type: 'string', required: true, description: 'Task id.' },
       note: { type: 'string', description: '验收结论：验了什么、结果如何、遗留什么（签字必填）。' },
@@ -795,9 +795,9 @@ export function registerTools(ctx, store) {
       await store.mutate(state => {
         const entry = state.tasks.find(item => item.id === id)
         if (entry === undefined) throw new Error(`no task ${id}`)
-        // 子卡没完成/没签字的，主卡不许签收（同 HTTP 路由的判据）。
+        // 子卡没完成的，主卡不许写验收结论（同 HTTP 路由的判据）。
         if (action !== 'clear') {
-          const childBlockers = childSignoffBlockers(state, entry)
+          const childBlockers = childTaskBlockers(state, entry)
           if (childBlockers.length > 0) throw new Error('先收口子卡再签主卡：' + childBlockers.join('；'))
         }
         if (action === 'clear') {

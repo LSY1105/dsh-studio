@@ -714,7 +714,7 @@ try {
      固定 900ms 在真实看板（218 上 110 条评论那种数据量）经常不够，会判成「块不存在」的假红。
      判据不变，改成等块出现，最多 6s；等不到就再点一次卡（可能第一次点在别的元素上）。 */
   const pendingAppeared = () => page.waitForFunction(
-    () => document.querySelector('[data-pending-children]') !== null,
+    () => document.querySelector('[data-child-cards]') !== null,
     { timeout: 6000 },
   ).then(() => true).catch(() => false)
   if (!(await pendingAppeared())) {
@@ -726,7 +726,7 @@ try {
     await pendingAppeared()
   }
   const pendingInfo = await page.evaluate(() => {
-    const node = document.querySelector('[data-pending-children]')
+    const node = document.querySelector('[data-child-cards]')
     return {
       text: node === null ? '' : String(node.textContent ?? '').replace(/\s+/g, ' ').trim(),
       crashed: String(document.body.innerText ?? '').includes('渲染失败'),

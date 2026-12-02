@@ -189,24 +189,28 @@ test('用例库：草稿标记要能一路透到列表里（否则分不清草�
   assert.equal(rows[0].runnable, false)
 })
 
-test('签字来源：AI 签的字过不了准出（含早期被误记成 human 的老记录）', async () => {
+test('签字不再决定准出：没签字 / AI 签字都放行（2026-12-02 起卡级自动收口）', async () => {
   const { configureExecutor, taskExitGate } = await import('../src/host/executor.js')
   // 门禁会用到不少注入（服务依赖、附件…）；给一个「任何属性都是空函数」的桩，免得以后再加依赖就要改测试。
   configureExecutor(new Proxy({}, { get: () => () => undefined }))
   const config = { experts: [{ id: 'expert-d3c58341', name: '测试工程师' }] }
   const base = {
-    id: 't-1', code: 'DEV-001', status: 'accept', cases: [{ id: 'c1', title: 'x', result: 'pass', http: { url: '/x', expectStatus: 200 } }],
-    checklist: [], artifacts: [{ kind: 'doc', title: '报告', status: 'ready' }], coding: null, blocked: null, gitlabMR: null,
+    id: 't-1', code: 'DEV-001', status: 'accept',
+    cases: [{ id: 'c1', title: 'x', result: 'pass', http: { url: '/x', expectStatus: 200 } }],
+    checklist: [], artifacts: [{ kind: 'doc', title: '报告', status: 'ready', content: '正文' }], coding: null, blocked: null, gitlabMR: null,
   }
   const gateWith = signoff => taskExitGate({ tasks: [base], config }, { ...base, signoff })
-  const blockedBecauseAi = gate => gate.blockers.some(item => item.includes('AI 写的'))
 
-  assert.equal(blockedBecauseAi(gateWith({ by: '测试工程师', at: 1, note: 'ok', actorKind: 'agent' })), true, 'AI 签的必须拦')
-  // 历史数据：早期按名字猜来源，把专家名判成了 human；现在按「名字在专家名册里」也能认出来。
-  assert.equal(blockedBecauseAi(gateWith({ by: '测试工程师', at: 1, note: 'ok', actorKind: 'human' })), true, '老记录：专家名 = AI')
-  assert.equal(blockedBecauseAi(gateWith({ by: '张三', at: 1, note: '人看过', actorKind: 'human' })), false, '人签的放行')
-  assert.equal(blockedBecauseAi(gateWith(null)), false)
-  assert.ok(gateWith(null).blockers.some(item => item.includes('还没有验收签字')), '没签字仍然是有各自的那条拦')
+  assert.equal(gateWith(null).ready, true, '不再要求签字：其它项全绿就过')
+  assert.equal(gateWith({ by: '测试工程师', at: 1, note: 'ok', actorKind: 'agent' }).ready, true, 'AI 签字也不再拦')
+  assert.equal(gateWith({ by: '张三', at: 1, note: '人看过', actorKind: 'human' }).ready, true, '人签照旧过')
+
+  // 签字来源的判定函数还在：需求级签字仍要人（见 requirement-gate.js）
+  const { isAiSignoff } = await import('../src/host/intervention.js')
+  assert.equal(isAiSignoff({ by: '测试工程师', actorKind: 'agent' }, config), true)
+  assert.equal(isAiSignoff({ by: '张三', actorKind: 'human' }, config), false)
+  const { signoffActorKind } = await import('../src/host/intervention.js')
+  assert.equal(signoffActorKind('系统', config), 'system', '自动验收记成 system，不算人也不算 AI')
 })
 
 
