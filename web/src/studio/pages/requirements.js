@@ -334,9 +334,13 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
         setIntake({ ...intake, messages, input: '', busy: true, error: null })
         try {
           const out = await assist({ mode: 'chat', messages })
+          /* 撞输出上限不再算失败（服务端保留已生成的部分）：把「可以继续」写在气泡里，
+             比整轮报错、让人以为模型挂了强。 */
+          const reply = String(out.reply ?? '')
+          const content = out.truncated === true ? `${reply}\n\n（回答被截断：输出达到上限，可以发「继续」或分几段贴资料）` : reply
           setIntake(previous => previous === null ? previous : {
             ...previous,
-            messages: [...messages, { role: 'assistant', content: String(out.reply ?? '') }],
+            messages: [...messages, { role: 'assistant', content }],
             busy: false,
           })
         } catch (cause) {
@@ -354,6 +358,15 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
           const description = heading === null ? reply : reply.replace(/^\s*#\s+.+\n?/, '').trim()
           fromChatRef.current = true
           setForm({ ...form, title, description, fromChat: true, status: 'draft', links: {}, project: form.project })
+          /* 草稿撞上输出上限：内容已经填进表单，但可能不完整——别直接关掉对话框让人以为齐了。 */
+          if (out.truncated === true) {
+            setIntake(previous => previous === null ? previous : {
+              ...previous,
+              busy: false,
+              error: 'PRD 草稿被截断（输出达到上限）：内容已填进表单，但可能不完整；可以再点一次「整理成 PRD 草稿」续写，或切「直接填写」补齐。',
+            })
+            return
+          }
           setIntake(null)
         } catch (cause) {
           setIntake(previous => previous === null ? previous : { ...previous, busy: false, error: cause instanceof Error ? cause.message : String(cause) })

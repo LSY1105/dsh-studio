@@ -555,7 +555,9 @@ export function registerTools(ctx, store) {
       const model = String(selection.model ?? FALLBACK_AGENT_MODEL)
       const out = await streamAssistReply({ llm, prompt, mode, provider, model })
       if (out.ok !== true) throw new Error(out.failure)
-      return out.reply
+      return out.truncated === true
+        ? `${out.reply}\n\n（回答被截断：输出达到上限，可以再发「继续」或把资料分段发）`
+        : out.reply
     },
   }))
 

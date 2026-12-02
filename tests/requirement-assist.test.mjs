@@ -103,3 +103,36 @@ test('draft 提示词：要求完整 PRD 分段且只输出正文', () => {
   assert.match(prompt, /背景 \/ 目标 \/ 用户与场景/)
   assert.match(prompt, /只输出这份 Markdown 正文/)
 })
+
+test('对话澄清：撞输出上限保留已生成内容，不算失败（2026-12-02 真机 max-tokens）', async () => {
+  const { streamAssistReply } = await import('../src/host/requirement-assist.js')
+  let saw = null
+  const llm = {
+    stream: async function* (options) {
+      saw = options
+      yield { type: 'text-delta', text: '前半段，先说结论' }
+      yield { type: 'finish', reason: { kind: 'max-tokens' } }
+    },
+  }
+  const out = await streamAssistReply({ llm, prompt: '一段很长的材料', mode: 'chat', provider: 'p', model: 'm' })
+  assert.equal(out.ok, true, '有内容就不该算失败')
+  assert.equal(out.reply, '前半段，先说结论')
+  assert.equal(out.truncated, true, '要标记被截断，界面才能提示「可以继续」')
+  assert.ok(Number(saw.maxTokens) >= 3000, '输出上限不能还是 1200：' + saw.maxTokens)
+})
+
+test('对话澄清：draft 上限更宽；一个字都没吐出来时给一句人话', async () => {
+  const { streamAssistReply } = await import('../src/host/requirement-assist.js')
+  let saw = null
+  const empty = {
+    stream: async function* (options) {
+      saw = options
+      yield { type: 'finish', reason: { kind: 'max-tokens' } }
+    },
+  }
+  const out = await streamAssistReply({ llm: empty, prompt: 'x', mode: 'draft', provider: 'p', model: 'm' })
+  assert.equal(out.ok, false)
+  assert.equal(out.truncated, true)
+  assert.ok(Number(saw.maxTokens) >= 8000, 'draft 上限要够写一份 PRD：' + saw.maxTokens)
+  assert.match(out.failure, /输出上限/)
+})

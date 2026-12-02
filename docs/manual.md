@@ -281,6 +281,7 @@ studio_task_check          { id, itemId, note }         // 清单逐项勾，附
 | 　· 错误里有 `parent node not exist` | 缓存的云盘文件夹 token 已经失效（文件夹在飞书被删了） | 0.10.1 起**自动自愈**：作废缓存 → 重建文件夹 → 重试一次。老版本请升级；临时应急可先把这条需求重新建一次文件夹（`studio_requirement_folder`） |
 | 　· 错误里有 `--file must end with .md` | 交付物标题太长，文件名被截断时把 `.md` 一起截掉了 | 0.10.1 起 `artifactFileName()` **先截断再补后缀**；老版本临时把标题改短一点再同步 |
 | 　· 错误里有 `unknown error` 且反复重试 | `doc.token` 指向的文件随文件夹一起被删了，`+overwrite` 必然失败 | 0.10.1 起覆盖失败会**降级成新建一份**并刷新 token；手动可在抽屉里对该交付物再点一次「同步到云盘」 |
+| 需求对话澄清提示「模型没回上来：max-tokens」 | 输出上限太窄（旧值 chat 1200 / draft 1800），贴一段长材料答到一半就被判定失败 | 已修：上限放宽到 3500 / 8000，且撞上限时**保留已生成内容**、提示「可以继续」；老版本可把材料分几段发，或先切「直接填写」 |
 | 交付物大量同步失败，想一次性补齐 | 哪些件没有 `doc.token` | 需求级：`POST /studio-api/requirement/sync {id}` 逐条跑（会自动重建失效文件夹）；零散件：`POST /studio-api/task/artifact/sync {id, artifactId}`。跑完看 `doc.token` 非空、`doc.error` 为空即成功 |
 | 产物落在需求根目录而不是 `01 需求文档` | `doc.error` 是否为空 | 空 = 子目录已建好；非空按提示修。历史文档不会自动移动，新文档才进子目录 |
 | 云盘根目录一堆同名文件夹 | `npm run drive:gc -- --base <端口>` | 先体检；`--apply` 才删（只删孤儿） |
