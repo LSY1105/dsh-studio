@@ -68,10 +68,10 @@ export async function splitRequirement(store, input, createTask) {
       requirement: point.description ?? point.title,
       // 卡的验收清单 = 这个功能点的验收条件；没写才退回按类型的通用模板
       checklist: checklist.length > 0 ? checklist : undefined,
-      /* 顺序与依赖（issue #225）：拆出来的卡按功能点顺序排，并且 p2 等 p1 完成才派；
-         以前没有依赖表达，tick 又按数组顺序（新卡在最前）→ 第一个派的是最后那张报告卡。 */
+      /* 顺序按功能点序号（order）排；**默认不串依赖**（2026-12-02 用户决定）：
+         以前 p2 自动等 p1 完成才派，一条需求拆 10 张卡就只能一个一个跑，
+         多出来的并发槽位全空着。真正有先后契约时，由产品/架构在卡上显式写 dependsOn。 */
       order: index,
-      ...(created.length > 0 ? { dependsOn: [String(created[created.length - 1].id)] } : {}),
     })
     /* 产品确认（拆卡）就把用例草稿按验收条件铺到卡上：以前要等测试开工才「生成用例」，
        产品觉得方案已经定了、卡上却一条用例都没有（2026-12-01 真机）。 */
