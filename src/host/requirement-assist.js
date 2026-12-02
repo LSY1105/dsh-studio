@@ -107,11 +107,17 @@ export function buildRequirementContext(state, projectId, limits = {}) {
  *
  * @returns {{ ok: boolean, reply: string, failure: string }}
  */
+/** 输出上限：以前 chat 1200 / draft 1800，用户贴一段长材料问一句，模型写不到一半就撞上限，
+ *  整轮被当成失败（真机 2026-12-02：「模型没回上来：max-tokens」）。现在放宽，并且撞上限时
+ *  保留已生成的部分、只标 truncated —— 不能让人白白丢掉半段回答。 */
+const ASSIST_OUTPUT_TOKENS = { chat: 3500, draft: 8000 }
+
 export async function streamAssistReply({ llm, prompt, mode = 'chat', provider, model, timeoutMs = 90000 }) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), Math.max(1000, Number(timeoutMs) || 90000))
   let reply = ''
   let failure = ''
+  let truncated = false
   try {
     for await (const chunk of llm.stream({
       provider,
@@ -119,13 +125,19 @@ export async function streamAssistReply({ llm, prompt, mode = 'chat', provider, 
       system: REQUIREMENT_ASSIST_SYSTEM,
       messages: [{ role: 'user', content: [{ type: 'text', text: String(prompt ?? '') }] }],
       temperature: 0.3,
-      maxTokens: mode === 'draft' ? 1800 : 1200,
+      maxTokens: ASSIST_OUTPUT_TOKENS[mode] ?? ASSIST_OUTPUT_TOKENS.chat,
       signal: controller.signal,
       purpose: 'requirement-assist',
     })) {
       if (chunk?.type === 'text-delta') reply += String(chunk.text ?? '')
       if (chunk?.type === 'block-end' && chunk.block?.type === 'text' && reply.trim() === '') reply = String(chunk.block.text ?? '')
-      if (chunk?.type === 'finish' && chunk.reason?.kind !== 'stop') failure = chunk.reason?.failure?.message ?? chunk.reason?.kind ?? '模型调用失败'
+      if (chunk?.type === 'finish') {
+        const kind = String(chunk.reason?.kind ?? '')
+        if (kind === '' || kind === 'stop') continue
+        /* 撞输出上限不是「调用失败」：已经生成的内容照样有用，标一下让界面提示「可以继续」。 */
+        if (/max[-_ ]?tokens?/i.test(kind)) { truncated = true; continue }
+        failure = chunk.reason?.failure?.message ?? kind
+      }
     }
   } catch (cause) {
     failure = cause instanceof Error ? cause.message : String(cause)
@@ -136,7 +148,8 @@ export async function streamAssistReply({ llm, prompt, mode = 'chat', provider, 
   return {
     ok: failure === '' && trimmed !== '',
     reply: trimmed,
-    failure: failure !== '' ? failure : (trimmed === '' ? '模型没有返回内容' : ''),
+    failure: failure !== '' ? failure : (trimmed === '' ? (truncated ? '回答撞到输出上限（max-tokens），这次没吐出正文：再试一次，或把资料分几次发' : '模型没有返回内容') : ''),
+    truncated,
   }
 }
 

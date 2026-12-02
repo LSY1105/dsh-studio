@@ -277,7 +277,7 @@ export async function handleRequirementRoute({ method, route, req, res, store, u
       host.sendJson(res, 502, { ok: false, error: out.failure, provider, model })
       return true
     }
-    host.sendJson(res, 200, { ok: true, reply: out.reply, provider, model, mode })
+    host.sendJson(res, 200, { ok: true, reply: out.reply, provider, model, mode, truncated: out.truncated === true })
     return true
   }
   if (method === 'POST' && route === '/requirement/review') {
