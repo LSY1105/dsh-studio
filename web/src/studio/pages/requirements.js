@@ -323,7 +323,7 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
         /* 默认带上第一个业务项目：项目沉淀（已有需求/PRD/卡）才有东西可参考。 */
         const project = String(form.project ?? '').trim() || String(projectOptions[0]?.value ?? '')
         if (project !== '' && form.project !== project) setForm(previous => previous === null ? previous : { ...previous, project })
-        setIntake({ messages: [], input: '', busy: false, error: null })
+        setIntake({ messages: [], input: '', busy: false, error: null, compactedTurns: 0 })
       }
       const assist = async (body) => api('/requirement/assist', { project: form.project, title: form.title, ...body })
       const submitIntake = async () => {
@@ -342,6 +342,8 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
             ...previous,
             messages: [...messages, { role: 'assistant', content }],
             busy: false,
+            /* 服务端把更早的轮次压缩成了摘要（超过 12 轮时）：界面上说清楚，别让人以为丢了对话。 */
+            compactedTurns: Number(out.compactedTurns ?? 0) || Number(previous.compactedTurns ?? 0) || 0,
           })
         } catch (cause) {
           setIntake(previous => previous === null ? previous : { ...previous, busy: false, error: cause instanceof Error ? cause.message : String(cause) })
@@ -395,6 +397,9 @@ export     function RequirementsPage({ state, onOpenTask, onChanged, createSigna
             }),
           ),
           h('div', { className: C6, 'data-intake-messages': '' }, bubbles),
+          Number(intake.compactedTurns ?? 0) > 0
+            ? h('div', { className: HINT, 'data-intake-compacted': '' }, `较早的 ${intake.compactedTurns} 轮对话已自动压缩成摘要（最近 12 轮保留原文，结论不会被丢）`)
+            : null,
           intake.error === null ? null : (() => {
             /* 权限拒绝不是「模型没回上来」：把服务端那句原话放出来，别让人以为是模型挂了。 */
             const denied = /不在成员名单|需要成员权限|需要管理员权限|权限名单/.test(String(intake.error))
