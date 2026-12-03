@@ -128,6 +128,10 @@ flowchart LR
 会造一套**演示数据**（标题都带「演示·」）、用**真实 client.js** 渲染面板、逐页截图并断言没有「渲染失败」，
 跑完把数据连同云盘目录一起删掉。界面一改重跑一次即可，不用再手工对齐尺寸和演示内容。
 
+## 技能目录的两套语义
+
+`GET /studio-api/skills` 的 `onDisk` 是 Studio 自有技能库物化到 `~/.dsh/skills` 的目录交叉核对，继续用于面板的「未落盘」判据。`runtimeSkills` 是宿主 `skills` 服务在全局/host 层的 readonly 快照，能包含 skills-manager 等聚合的外部技能；`partial` 会保留已成功观察到的名字并标记 `complete:false`。本字段是 API-only，当前前端面板不展示，后续 UI 改动需另行重建产物。
+
 ## 安装
 
 两种装法，任选一种。**装的是 npm 上的发布版**（带构建好的 `client.js`，不需要本地构建）。
