@@ -1,5 +1,21 @@
 # 更新日志
 
+## [0.25.6] — 2026-12-07
+
+### 新：`/skills` 能核对「运行时实际能加载哪些技能」
+
+Studio 自有技能库（JSON 台账 + 物化到 `~/.dsh/skills/<name>/SKILL.md`）和宿主 `skills` 服务（按层聚合 global/host、工作区、skills-manager 等来源）是两个数据源。此前 `GET /studio-api/skills` 只暴露前者，`SkillLibrary.visibleRoots()` 的注释又把「自有库物化目录」写成「运行时能看到什么」，于是看到自有库里没有某个技能，会被误判成运行时也加载不到。
+
+现在同一个响应里新增独立字段 `runtimeSkills`：请求期用宿主 `skills.snapshot()`（不是 `list()`，后者丢掉 `complete`）读全局/host 层，状态显式区分 `ok / partial / unavailable / error`；`complete:false` 时保留已观察到的技能名并标 `partial`，服务缺失或抛错只回错误码、不回显消息（不带绝对路径），`/skills` 不会因此 500。`onDisk` 的语义与面板「未落盘」判据不变；`SkillLibrary` 的正名是 `materializedRoots()`，`visibleRoots()` 只作兼容 alias。
+
+接口 + 文档 + 单测范围：当前前端不展示 `runtimeSkills`（后续 UI 改动需单独重建产物）；省略 `scope` 时只保证全局/host 层，不代表所有工作区、agent 或 preset 级技能。
+
+### 验证
+
+- `npm test` **939 通过 / 1 跳过 / 0 失败**（新增 `tests/skills-runtime.test.mjs`），`TZ=UTC npm test` 同数；主干 CI 绿（ci#968）。
+- `node --check` 通过；`npm run release:check` 7 项通过（含 tdz-scan、pack-check）；`index.js` 2699 行（< 2700 棘轮）。
+- 真机对照：本机 `skill` 工具能加载 preset 层的 `dsh-doc` / `lark-im` / `bcdp-browser`，而它们不在 `~/.dsh/skills`（89 个目录）里——印证 `onDisk` 回答不了「运行时能不能加载」。
+
 ## [0.25.5] — 2026-12-02
 
 ### 修：需求矩阵勾「只看未覆盖」后白屏
