@@ -242,7 +242,8 @@ studio_task_check          { id, itemId, note }         // 清单逐项勾，附
 | --- | --- | --- |
 | 台账（卡/需求/版本/配置） | `~/.dsh/dsh-studio.db`（SQLite WAL，`meta.state` 存整份状态） | 保留 10 份自动快照；改之前先「设置 → 数据与备份 → 快照」 |
 | 密钥 | `~/.dsh/dsh-studio.secrets.json`（0600） | 不进台账、不进日志；GitLab / 飞书 / LDAP 的密钥与本地超管口令哈希都在这里 |
-| 技能库 | `~/.dsh/skills/<name>/SKILL.md` | 插件启动时自愈同步 |
+| Studio 技能库落盘目录 | `~/.dsh/skills/<name>/SKILL.md` | 插件启动时自愈同步；`GET /studio-api/skills` 的 `onDisk` 只核这里，不是运行时全部技能 |
+| 运行时技能聚合目录 | 宿主 `skills` 服务（含全局层、skills-manager 的 `~/.trae-cn/skills` 等外部源） | `GET /studio-api/skills` 的 `runtimeSkills` 是全局/host 层只读快照；无会话上下文时不含项目级技能 |
 | 交付物文档 | 飞书云盘：`根 / 项目 / 需求 / 01 需求文档 … 07 其它` | 新增直接落子目录；同名会覆盖更新 |
 | 会话日志 | `~/.dsh/sessions/<ws>/studio-<cardId>-<expertId>` | 排障时看这里的 `turn/end` |
 | 审计 | 台账内（设置 → 权限与审计） | 写操作、破坏性操作都有记录 |
@@ -388,10 +389,10 @@ studio_task_check          { id, itemId, note }         // 清单逐项勾，附
 - **不含任何密钥**（GitLab token / 飞书 secret / WeKnora apiKey 一律不导出），也不含卡片与评论；
 - 项目只带名字/代号/说明，**不带本机代码目录**（换机器路径必然错，导入后自己填）；
 - 三种策略：`merge`（默认，缺的补、同名跳过）/ `skip` / `replace`（**同名覆盖，必须带 `confirm: "replace"`**）；
-- 技能导入后会立刻物化到 `~/.dsh/skills`，下一个会话就能被 `skill` 工具加载。
+- 技能导入后会立刻物化到 Studio 自有库的落盘目录 `~/.dsh/skills`，下一个会话就能被 `skill` 工具加载；它不覆盖运行时技能聚合目录里的外部技能。
 
 > 真机踩过的两个坑（现在都有测试与提示文字）：`config.columns` 与 `config.templates` 都是**以 id / 类型为键的对象**，不是数组；
-> 技能真源是**技能库**（`~/.dsh/skills` + JSON），不是台账里的 `state.skills` —— 只写台账的话界面看不到、下一个会话也加载不到。
+> Studio 自有技能的真源是**技能库**（`~/.dsh/skills` + JSON），不是台账里的 `state.skills` —— 只写台账的话界面看不到、下一个会话也加载不到；运行时技能聚合目录是另一套只读来源，两者不要混用。
 
 ### §8.2a 专家会话的上下文顶到 100%
 

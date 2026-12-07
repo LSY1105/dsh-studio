@@ -86,7 +86,7 @@
 | 网络可达 GitLab | MR 回写、流水线状态 | 「集成健康」四通道 |
 | `systemd` 单元 `dsh-web` | 常驻与重启 | `systemctl is-active dsh-web` |
 
-文件布局：插件目录由安装方式决定（npm 装在 profile 的 `node_modules`，本地开发是 `~/dsh-studio`），数据 `~/.dsh/dsh-studio.db`、密钥 `~/.dsh/dsh-studio.secrets.json`、技能 `~/.dsh/skills/<name>/SKILL.md`、会话日志 `~/.dsh/sessions/<workspace>/studio-*/session.v4.jsonl.zstd`。
+文件布局：插件目录由安装方式决定（npm 装在 profile 的 `node_modules`，本地开发是 `~/dsh-studio`），数据 `~/.dsh/dsh-studio.db`、密钥 `~/.dsh/dsh-studio.secrets.json`、Studio 自有技能库落盘目录 `~/.dsh/skills/<name>/SKILL.md`、会话日志 `~/.dsh/sessions/<workspace>/studio-*/session.v4.jsonl.zstd`。运行时技能聚合目录由宿主 `skills` 服务管理，可包含 skills-manager 的 `~/.trae-cn/skills` 等外部源；`GET /studio-api/skills.runtimeSkills` 提供全局/host 层只读快照，`onDisk` 仍只核 Studio 自有库落盘目录。
 
 ## 5. 升级 dsh 的验证 runbook
 

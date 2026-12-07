@@ -1,7 +1,8 @@
 import { mineSkillFromCard } from '../skill-mine.js'
 import { skillUsage } from '../skill-usage.js'
+import { runtimeSkillState } from '../skills-runtime.js'
 
-const INJECTED = ["isSkillName","readJsonBody","sendJson","skillFromMarkdown","skillFromZip","skillsRoot","getSkills"]
+const INJECTED = ["isSkillName","readJsonBody","sendJson","skillFromMarkdown","skillFromZip","skillsRoot","getSkills","getRuntimeSkills"]
 let host = {
   isSkillName: () => {},
   readJsonBody: () => {},
@@ -10,6 +11,7 @@ let host = {
   skillFromZip: () => {},
   skillsRoot: () => {},
   getSkills: () => undefined,
+  getRuntimeSkills: () => undefined,
 }
 /** 技能库的读写与上传路由。宿主能力由 configureSkillsRoutes() 注入。 */
 export function configureSkillsRoutes(services) {
@@ -53,7 +55,8 @@ if (route.startsWith('/skills')) {
       ok: true,
       root: host.skillsRoot(),
       skills: host.getSkills().list().map(skill => ({ ...skill, usage: usage.get(skill.name) ?? null })),
-      onDisk: await host.getSkills().visibleRoots(),
+      onDisk: await host.getSkills().materializedRoots(),
+      runtimeSkills: await runtimeSkillState(host.getRuntimeSkills?.()),
     })
     return true
   }
