@@ -84,6 +84,49 @@ export class SecretStore {
   }
 }
 
+/**
+ * 内存态里不能留 undefined / 非有限数 / -0 —— 这三种值过不了宿主的 walkJsonValue。
+ *
+ * 为什么要在 store 这一层清，而不是每个写入方自己保证：
+ *   · 落盘是 JSON.stringify，**undefined 会被悄悄丢掉**，所以库里/快照里永远看不到坏值，
+ *     只有内存态留着它；
+ *   · 宿主校验工具返回值时用 walkJsonValue，一张卡只要有一个 undefined 字段，
+ *     studio_task_get 就报 `value is not lossless JSON`，下一棒（评审/测试）读不到卡；
+ *   · 写入方很多（派单器、用例执行、播报、评论…），逐个保证 = 下一个新写入方又会踩回来。
+ *
+ * 语义不变：删掉一个值为 undefined 的键，与「这个键不存在」对 `??`/`?.`/`=== undefined`
+ * 的判断完全一致；而 JSON.stringify 本来也会把它丢掉（落盘结果一模一样）。
+ * 数组里的 undefined 位置改成 null —— JSON.stringify 同样是把它变成 null。
+ * 非有限数与 -0 也一并归一（JSON.stringify 的行为：null / 0），免得同类问题换张脸再来。
+ *
+ * 就地改，不换对象：store.snapshot() 返回的就是 this.state，换掉引用会让拿着旧引用的
+ * 调用方（runTaskCases 等）看到过期数据。
+ */
+function normalizeLossless(value, seen = new Set()) {
+  if (value === null || typeof value !== 'object') return
+  if (seen.has(value)) return
+  seen.add(value)
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      const item = value[index]
+      if (item === undefined) { value[index] = null; continue }
+      normalizeLossless(item, seen)
+    }
+    return
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) return
+  for (const key of Object.keys(value)) {
+    const item = value[key]
+    if (item === undefined) { delete value[key]; continue }
+    if (typeof item === 'number') {
+      if (Number.isFinite(item) === false) value[key] = null
+      else if (Object.is(item, -0)) value[key] = 0
+      continue
+    }
+    normalizeLossless(item, seen)
+  }
+}
+
 export class StudioStore {
   constructor(file, options = {}) {
     this.file = file
@@ -452,6 +495,9 @@ export class StudioStore {
         fn(this.state)
         this.state.revision = backup.revision + 1
         this.state.updatedAt = Date.now()
+        /* 写完就地归一：内存态必须永远是「JSON 无损」的，否则卡会变成读不出来。
+           见 normalizeLossless 的注释（2026-12-10 真机：跑完用例后整张卡读不了）。 */
+        normalizeLossless(this.state)
         await this.#persist()
         return this.state
       } catch (error) {

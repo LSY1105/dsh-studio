@@ -6,7 +6,7 @@ import { gapMessage, needsTierPlan, sanitizeTier, testPlanSummary } from './test
 import { pointAcceptanceGap } from './acceptance.js'
 import { BLOCK_UNTIL, blockUntilMet } from './block-until.js'
 import { reviewGate } from './quality.js'
-import { CASE_HTTP_METHODS, ROLE_IDS, STATUS_IDS, STATUSES, nextRequirementCode, normalizePatch, roleIdsOf, sanitizeBaseline, sanitizeCase, sanitizeReqDoc, sanitizeRequirement, sanitizeTestRun, sanitizeUrl, text,
+import { CASE_HTTP_METHODS, ROLE_IDS, STATUS_IDS, STATUSES, nextRequirementCode, normalizePatch, roleIdsOf, sanitizeBaseline, sanitizeCase, sanitizeCaseRun, sanitizeReqDoc, sanitizeRequirement, sanitizeTestRun, sanitizeUrl, text,
   canonicalAuthor,
   sanitizeCoding,
 } from './domain.js'
@@ -374,10 +374,14 @@ async function runHttpCase(item, env, config, seedVars) {
       vars[name] = parsed === null ? '' : pickJsonPath(parsed, path)
     }
     const statusOk = step.expectStatus > 0 ? status === step.expectStatus : (status >= 200 && status < 400)
-    const containsOk = step.expectContains === '' ? true : text.includes(step.expectContains)
+    /* expectContains 缺省即「不比对正文」：老写法拿 undefined 当字面量去 includes，
+       于是响应明明 200 却报「响应里没有「undefined」」——假红。
+       2026-12-10 真机：本卡 6 条接口用例就是这么被自己判失败的。 */
+    const expectContains = typeof step.expectContains === 'string' ? step.expectContains : (step.expectContains == null ? '' : String(step.expectContains))
+    const containsOk = expectContains === '' ? true : text.includes(expectContains)
     const reasons = []
     if (!statusOk) reasons.push(step.expectStatus > 0 ? `期望 ${step.expectStatus}，实际 ${status}` : `期望 2xx/3xx，实际 ${status}`)
-    if (!containsOk) reasons.push(`响应里没有「${step.expectContains}」`)
+    if (!containsOk) reasons.push(`响应里没有「${expectContains}」`)
     const stepOk = reasons.length === 0
     stepResults.push({
       i: index + 1,
@@ -461,7 +465,11 @@ export async function runTaskCases(store, taskId, options = {}) {
           note: note.slice(0, 400),
           by,
           at: Date.now(),
-          lastRun: { at: Date.now(), ok: outcome.ok, status: outcome.status, ms: outcome.ms, error: outcome.error, preview: outcome.preview, response: outcome.response ?? '', env: envId, steps: outcome.steps ?? [] },
+          /* lastRun 要过 sanitizeCaseRun：preview 可能是 undefined（响应没体时），
+             原样落内存会让整张卡变成「读不出来」（walkJsonValue 拒 undefined）——
+             studio_task_get 直接报 value is not lossless JSON，下一棒评审读不到卡。
+             2026-12-10 真机：跑完 6 条用例后本卡立刻读不了，回滚内存态才救回来。 */
+          lastRun: sanitizeCaseRun({ at: Date.now(), ok: outcome.ok, status: outcome.status, ms: outcome.ms, error: outcome.error, preview: outcome.preview, response: outcome.response ?? '', env: envId, steps: outcome.steps ?? [] }),
         }
       })
       card.updatedAt = Date.now()
