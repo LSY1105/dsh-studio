@@ -1,0 +1,198 @@
+/* 派单结算写回 + 死锁熔断（方案 D1 / D4 / D5 的落点）。
+ *
+ * 为什么从 dispatcher.js 拆出来：dispatcher.js 有 2000 行闸门
+ * （tests/repo.test.mjs「every host source stays under 2000 lines」），
+ * 新逻辑一律放这里，dispatcher.js 只留调用点。
+ *
+ * 三件事：
+ *   D1  一轮派单到底跑没跑 → 写回卡上的 dispatch.runs / dispatch.summary；
+ *   D4  作者本人就是本列负责人、且连续几轮推不动 → 熔断改派非作者（或转人工）；
+ *   D5  派单矩阵那几个数（回合数 / 工具调用 / 错误码 / 零产出）由宿主算好摊在 dispatch 上。
+ */
+import {
+  DEADLOCK_MAX_ROUNDS,
+  appendRun,
+  columnOwnerIds,
+  deadlockDecision,
+  designAuthorIds,
+  rankReviewerCandidates,
+  summarizeRuns,
+} from './dispatch-observability.js'
+import { readSessionSettlement } from './session-usage.js'
+import { emitEvent } from './events.js'
+
+/** 印记是整条替换的：上一轮攒下的结算（runs/summary）要跟着走，否则每派一轮就抹一次。
+ *  熔断标记（deadlock）同样要带走 —— 改派那一轮是 markDispatch 整条替换印记，
+ *  标记不跟过去，卡上就看不出「这一轮是被熔断改派来的」。 */
+export function carryRuns(imprint, prior) {
+  const runs = Array.isArray(prior?.runs) ? prior.runs : []
+  const kept = { ...imprint }
+  if (runs.length > 0) {
+    kept.runs = runs
+    kept.summary = prior?.summary ?? summarizeRuns(runs)
+  }
+  if (prior?.deadlock !== undefined && prior?.deadlock !== null) kept.deadlock = prior.deadlock
+  return kept
+}
+
+/**
+ * 这一轮的结算写回卡上（方案 D1 · REQ-2026-002 p1）。
+ * 口径 A（会话日志）：回合数、工具调用、重试、token、错误码与文案。
+ * 口径 C（fast-mode-metrics）：模型侧的耗时与调用数。
+ * 写的是 dispatch.runs（滚动保留最近 12 轮）+ dispatch.summary（汇总），看板矩阵与红标都读它。
+ *
+ * since = 本轮派单时刻：同一张卡的多个轮次共用一个会话，不切增量就会把上一轮再数一遍。
+ *
+ * deps.readSettlement 可注入（测试用桩换掉真读日志），默认走 session-usage 的真读法。
+ */
+export async function recordSettlementFor(store, info, deps = {}) {
+  const read = typeof deps.readSettlement === 'function' ? deps.readSettlement : readSessionSettlement
+  const settlement = await read(String(info?.sessionId ?? ''), {
+    cardId: String(info?.taskId ?? ''),
+    expert: String(info?.expert ?? ''),
+    attempts: Number(info?.attempts ?? 0) || 0,
+    since: Number(info?.at ?? 0) || 0,
+  })
+  if (settlement === null || settlement === undefined) return
+  await store.mutate(state => {
+    const task = state.tasks.find(item => item.id === info.taskId)
+    if (task === undefined) return
+    const dispatch = task.dispatch ?? {}
+    /* 落盘前去掉冗余字段（cardId 在这张卡上就是它自己）：/state 每轮全量下发，能省则省。 */
+    const compact = { ...settlement }
+    delete compact.cardId
+    const runs = appendRun(Array.isArray(dispatch.runs) ? dispatch.runs : [], compact)
+    const summary = summarizeRuns(runs)
+    /* 派单矩阵（方案 D5 的那几格）：直接摊在 dispatch 上，看板不用再自己算一遍。
+       lastOutcome 非空 = 「有一次派单真跑过」；toolCalls>0 才算有效（方案 D1 的判据）。 */
+    task.dispatch = {
+      ...dispatch,
+      runs,
+      summary,
+      lastOutcome: summary.lastOutcome,
+      lastErrorCode: summary.lastErrorCode,
+      lastErrorMessage: summary.lastErrorMessage,
+      turns: summary.turns,
+      toolCalls: summary.toolCalls,
+      tokens: summary.tokens,
+      zeroOutput: summary.zeroOutput,
+      remediation: summary.remediation,
+    }
+  }).catch(() => {})
+}
+
+/**
+ * 死锁判定（方案 D4 / FM-1）：本列负责人就是稿作者，且已经连续 N 轮没换列。
+ * 不满足时返回 null（照常催派 / 挂阻塞）。
+ *
+ * 纯函数：config / dispatch / plan 由调用方算好传进来。
+ */
+export function deadlockPlanFor({ task, column, dispatch, plan, config }) {
+  const attempts = Math.max(Number(plan?.attempts ?? 0) || 0, Number(dispatch?.attempts ?? 0) || 0)
+  const cfgMax = Number(config?.agents?.deadlockMaxRounds ?? 0)
+  const maxAttempts = Number.isFinite(cfgMax) && cfgMax > 0 ? Math.trunc(cfgMax) : DEADLOCK_MAX_ROUNDS
+  if (attempts < maxAttempts) return null
+  const authorIds = designAuthorIds(task, config)
+  if (authorIds.length === 0) return null
+  const ownerIds = columnOwnerIds(config, column?.id)
+  if (ownerIds.length === 0) return null
+  /* 刚跑完的那一位必须是「列负责人 ∩ 稿作者」——只有这种才推不动（禁止自审）。 */
+  const lastExpert = String(dispatch?.expert ?? '').trim()
+  if (lastExpert === '') return null
+  if (ownerIds.includes(lastExpert) === false) return null
+  if (authorIds.includes(lastExpert) === false) return null
+  const experts = (Array.isArray(config?.experts) ? config.experts : []).filter(item => item.enabled !== false)
+  const pool = experts.filter(item => authorIds.includes(String(item?.id ?? '')) === false)
+  const ranked = rankReviewerCandidates(pool, { preferRole: 'product' })
+  const decision = deadlockDecision({
+    attempts,
+    maxAttempts,
+    advanced: dispatch?.advanced === true,
+    columnId: String(column?.id ?? ''),
+    ownerExpertId: lastExpert,
+    authorIds,
+    candidates: ranked,
+  })
+  if (decision.action === 'none') return null
+  return { ...decision, attempts, author: lastExpert, column: column?.label ?? '' }
+}
+
+/**
+ * 死锁改派（方案 D4）：把卡派给**非作者**继续推进，并把这事写进卡上。
+ * 判据：熔断事件里带 reason=author-is-column-owner 与 suggestedReviewer，人一眼能看懂。
+ *
+ * ctx = Dispatcher 实例（用它自己的 store / note / appendHistory / dispatchCard）。
+ * broadcast = 飞书广播函数（可空）。
+ */
+export async function applyDeadlockReassign(ctx, task, column, deadlock, broadcast = null) {
+  const reviewer = String(deadlock?.suggestedReviewer ?? '').trim()
+  if (reviewer === '') {
+    await parkHandoff(ctx, task, column, { attempts: deadlock?.attempts ?? 0 }, deadlock, broadcast)
+    return
+  }
+  const state = ctx.store.snapshot()
+  const expert = (state.config?.experts ?? []).find(item => String(item?.id ?? '') === reviewer)
+  const name = expert?.name ?? reviewer
+  const note = `死锁熔断改派（reason=author-is-column-owner）：这张卡的稿作者就是「${column.label}」这一列的负责人，继续派给同一作者是空转（作者不能自审推进）；改派给非作者「${name}」继续。suggestedReviewer=${reviewer}`
+  const deadlockMark = {
+    reason: 'author-is-column-owner',
+    suggestedReviewer: reviewer,
+    author: String(deadlock?.author ?? ''),
+    column: column.id,
+    attempts: Number(deadlock?.attempts ?? 0) || 0,
+    at: Date.now(),
+    note,
+  }
+  await ctx.store.mutate(draft => {
+    const found = draft.tasks.find(item => item.id === task.id)
+    if (found === undefined) return
+    found.dispatch = { ...(found.dispatch ?? {}), deadlock: deadlockMark }
+    found.history = [...(found.history ?? []), { at: Date.now(), status: found.status, by: '系统', note }]
+  }).catch(() => {})
+  /* 派单那一轮会 markDispatch 整条替换 dispatch 印记；先把标记放进手里这张卡，
+     carryRuns 才会把它一起带进新印记（否则熔断痕迹当场就被抹掉）。 */
+  task.dispatch = { ...(task.dispatch ?? {}), deadlock: deadlockMark }
+  await ctx.appendHistory(task.id, note)
+  emitEvent('agent/reassigned', {
+    taskId: task.id,
+    reason: 'author-is-column-owner',
+    suggestedReviewer: reviewer,
+    from: String(deadlock?.author ?? ''),
+    by: '系统',
+  })
+  ctx.note(`deadlock reassign ${task.id} → ${name}（author-is-column-owner）`)
+  const instruction = `【死锁熔断改派】这张卡的稿作者就是「${column.label}」这一列的负责人，平台已按 reason=author-is-column-owner 把你改派过来（suggestedReviewer=${reviewer}）。缺的是**非作者视角的推进**：请读卡上的需求、方案与评论，判断这稿能不能定案；能定案就按设计闸门把稿定案并推进卡片换列，不能定案就写清缺什么。`
+  await ctx.dispatchCard(task, column, `${task.id}:${task.status}:reassign:${Date.now()}`, {
+    owner: { kind: 'expert', id: reviewer },
+    instruction,
+    manual: true,
+  })
+}
+
+/** 催派次数用完：把卡挂成阻塞，等人补一句更具体的指令再「马上处理」。
+ *  不挂阻塞的话，下次 tick 还会在同一张卡上循环判「已用尽」，看不出来需要人介入。
+ *  ctx = Dispatcher 实例；broadcast = 飞书广播函数（可空）。 */
+export async function parkHandoff(ctx, task, column, plan, deadlock = null, broadcast = null) {
+  /* 死锁熔断但列上没有可改派的非作者 → 转人工，并把「缺的是非作者评审」写进原因（D4）。 */
+  const deadlocked = deadlock !== null && deadlock !== undefined && String(deadlock?.reason ?? '') === 'author-is-column-owner'
+  const reason = deadlocked === true
+    ? `AI 连续 ${plan.attempts} 轮跑完都没有推进这张卡（还停在「${column.label}」），而且这一列的负责人就是稿作者（reason=author-is-column-owner）——缺的是**非作者评审**，自动派单推不动了。请人工看一眼：指定一位非作者专家复核这一稿，或补一条更具体的指令后点「马上处理」`
+    : `AI 连续 ${plan.attempts} 轮跑完都没有推进这张卡（还停在「${column.label}」），先停下等人：看看卡上缺什么，补一条更具体的指令后点「马上处理」`
+  let parked = false
+  await ctx.store.mutate(draft => {
+    const found = draft.tasks.find(entry => entry.id === task.id)
+    if (found === undefined) return
+    if (found.blocked !== null && found.blocked !== undefined) return
+    found.blocked = { by: '系统', at: Date.now(), reason }
+    found.blockedReason = reason
+    found.history = [...(found.history ?? []), { at: Date.now(), by: '系统', status: found.status, note: reason }]
+    parked = true
+  }).catch(() => {})
+  if (parked !== true) return
+  ctx.note(`催派用完，挂阻塞 ${task.id}`)
+  emitEvent('agent/failed', { taskId: task.id, attempts: plan.attempts, exhausted: true, error: reason, by: '系统' })
+  if (typeof broadcast === 'function') {
+    broadcast(ctx.store.snapshot().config, `【AI 没推进】${task.code || task.id} ${task.title}\n${reason}`)
+      .catch(() => undefined)
+  }
+}

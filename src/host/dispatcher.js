@@ -13,6 +13,7 @@ import { planLine, testPlanSummary } from './test-plan.js'
 import { COLLABORATION_BRIEF, rolePlaybookFor } from './role-playbooks.js'
 import { compactTight, compactionAvailability, dispatcherDeps, healContexts } from './context-runtime.js'
 import { planDispatch } from './dispatch-order.js'
+import { applyDeadlockReassign, carryRuns, deadlockPlanFor, parkHandoff, recordSettlementFor } from './dispatch-deadlock.js'
 import { emitEvent } from './events.js'
 import { runAutoComplete } from './auto-accept.js'
 import { loadTeamMemory, teamMemoryBlock } from './team-memory.js'
@@ -716,7 +717,13 @@ export class Dispatcher {
       this.running.delete(slot)
       const task = this.store.snapshot().tasks.find(entry => entry.id === info.taskId)
       const advanced = task !== undefined && String(task.status ?? '') !== String(info.status ?? '')
-      markDispatch(this.store, info.taskId, { ...info, state: 'done', advanced, at: Date.now() }).catch(() => {})
+      /* 印记是整条替换（markDispatch），runs/summary 得带着走，否则每轮结算把上一轮抹掉。 */
+      const imprint = carryRuns({ ...info, state: 'done', advanced, at: Date.now() }, task?.dispatch ?? null)
+      /* 结算（方案 D1）：这一轮跑了几个回合、调了什么工具、token 多少、错在哪 —— 写回卡上。
+         读日志要解压，放在印记之后做；读不到就当没这轮，不影响派单本身。 */
+      markDispatch(this.store, info.taskId, imprint)
+        .then(() => recordSettlementFor(this.store, info))
+        .catch(() => {})
       settleRun(sessionId)
       // 会话刚空闲：趁 session 还活着，把引擎自己的 token 计量取下来（真实构成，不是估算）
       /* 上下文闸门：会话刚空闲时压一次（下一轮还要接着用这份历史）。 */
@@ -944,8 +951,16 @@ export class Dispatcher {
              最多 retry.max + 1 次，用完挂阻塞等人 —— 既不无限空转，也不会「跑完就再也不动」。 */
           if (dispatch.advanced === true) continue
           const plan = handoffRetry(dispatch, { ...handoff, now: Date.now() })
+          /* 方案 D4（死锁熔断改派）：同一列连续 N 轮没换列、且本列负责人就是稿作者时，
+             再派给同一作者只是空转（作者不能自审推进）。这时改派非作者，或转人工。
+             判定与执行都在 dispatch-deadlock.js（dispatcher.js 有 2000 行闸门）。 */
+          const deadlock = deadlockPlanFor({ task, column, dispatch, plan, config: this.store.snapshot().config ?? {} })
+          if (deadlock !== null && deadlock.action === 'reassign') {
+            await applyDeadlockReassign(this, task, column, deadlock, host.feishuBroadcast)
+            continue
+          }
           if (plan.exhausted) {
-            await this.parkHandoff(task, column, plan)
+            await parkHandoff(this, task, column, plan, deadlock, host.feishuBroadcast)
             continue
           }
           if (plan.waitMs > 0) continue
@@ -980,33 +995,10 @@ export class Dispatcher {
     }).catch(async error => {
       this.lastError = String(error?.message ?? error).slice(0, 400)
       this.note(`launch ${task.id} failed: ${this.lastError}`)
-      await markDispatch(this.store, task.id, { key, status: task.status, state: 'failed', error: this.lastError, at: Date.now() })
+      await markDispatch(this.store, task.id, carryRuns({ key, status: task.status, state: 'failed', error: this.lastError, at: Date.now() }, task.dispatch))
       // 失败要退避重试；连续失败超过上限就升级成人处理。
       await noteAgentFailure(this.store, task.id, error).catch(() => {})
     })
-  }
-
-  /** 催派次数用完：把卡挂成阻塞，等人补一句更具体的指令再「马上处理」。
-   *  不挂阻塞的话，下次 tick 还会在同一张卡上循环判「已用尽」，看不出来需要人介入。 */
-  async parkHandoff(task, column, plan) {
-    const reason = `AI 连续 ${plan.attempts} 轮跑完都没有推进这张卡（还停在「${column.label}」），先停下等人：看看卡上缺什么，补一条更具体的指令后点「马上处理」`
-    let parked = false
-    await this.store.mutate(draft => {
-      const found = draft.tasks.find(entry => entry.id === task.id)
-      if (found === undefined) return
-      if (found.blocked !== null && found.blocked !== undefined) return
-      found.blocked = { by: '系统', at: Date.now(), reason }
-      found.blockedReason = reason
-      found.history = [...(found.history ?? []), { at: Date.now(), by: '系统', status: found.status, note: reason }]
-      parked = true
-    }).catch(() => {})
-    if (parked !== true) return
-    this.note(`催派用完，挂阻塞 ${task.id}`)
-    emitEvent('agent/failed', { taskId: task.id, attempts: plan.attempts, exhausted: true, error: reason, by: '系统' })
-    if (typeof host.feishuBroadcast === 'function') {
-      host.feishuBroadcast(this.store.snapshot().config, `【AI 没推进】${task.code || task.id} ${task.title}\n${reason}`)
-        .catch(() => undefined)
-    }
   }
 
   /**
@@ -1221,7 +1213,7 @@ export class Dispatcher {
     })
     try {
       const agent = await this.ensureSession(sessionId, task, expert, cfg)
-      await markDispatch(this.store, task.id, {
+      await markDispatch(this.store, task.id, carryRuns({
         key,
         status: task.status,
         expert: expert.id,
@@ -1230,7 +1222,7 @@ export class Dispatcher {
         state: 'running',
         attempts,
         at: Date.now(),
-      })
+      }, prior))
       const requirement = this.store.snapshot().requirements.find(entry => entry.id === task.requirementId)
       // 团级记忆：这个团最近经手过什么，接活前先看一眼。
       let teamMemory = []

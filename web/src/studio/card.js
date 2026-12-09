@@ -83,6 +83,15 @@ function Card({ task, onOpen, config, requirements, onPickRequirement, onPickPro
     ? `代码评审已通过${coding?.review?.by ? ` · ${coding.review.by}` : ''}${reviewNote === '' ? '' : `：${reviewNote.slice(0, 120)}`}`
     : `代码评审要求修改${coding?.review?.by ? ` · ${coding.review.by}` : ''}${reviewNote === '' ? '' : `：${reviewNote.slice(0, 120)}`}`
   const overdue = task.dueAt > 0 && task.dueAt < Date.now() && task.status !== 'done'
+  /* 派单结算（方案 D5 · REQ-2026-002 p1）：这一轮派单到底跑没跑，跑出了什么。
+     服务端算好写在 task.dispatch.summary 里（口径见 src/host/dispatch-observability.js），
+     前端不再自己猜 —— 猜出来的「正在处理」和实际的零产出经常对不上。
+     zeroOutput = 连续 2 轮 toolCalls=0（建了会话却什么都没干）；这张卡在空转。 */
+  const dispatchSummary = task.dispatch?.summary ?? null
+  const zeroOutput = dispatchSummary !== null && dispatchSummary.zeroOutput === true
+  const dispatchErrorCode = String(dispatchSummary?.lastErrorCode ?? '')
+  const dispatchError = dispatchSummary !== null && dispatchSummary.lastOutcome === 'error' && dispatchErrorCode !== ''
+  const dispatchDeadlock = task.dispatch?.deadlock ?? null
   return h('div', {
     className: CARD,
     'data-kanban-card': '',
@@ -93,6 +102,10 @@ function Card({ task, onOpen, config, requirements, onPickRequirement, onPickPro
     'data-running': running ? '1' : '0',
     'data-stalled': dispatchPhase === 'stalled' ? '1' : '0',
     'data-phase': dispatchPhase,
+    /* 派单零产出（方案 D5）：看板扫一眼就知道哪张卡在空转，不用点开抽屉。 */
+    'data-zero-output': zeroOutput ? '1' : '0',
+    'data-dispatch-error': dispatchError ? dispatchErrorCode : '',
+    'data-dispatch-deadlock': dispatchDeadlock !== null && String(dispatchDeadlock.reason ?? '') === 'author-is-column-owner' ? '1' : '0',
     'data-blocked': blocked === null ? '0' : '1',
     'data-nobody': noBody > 0 ? '1' : '0',
     onClick: () => onOpen(task.id),
@@ -225,6 +238,21 @@ function Card({ task, onOpen, config, requirements, onPickRequirement, onPickPro
        这条必须一眼能看见 —— 停摆的卡不会再被自动派单，只会静静躺着。 */
     dispatchPhase === 'stalled'
       ? h('div', { className: 'rounded-md bg-status-yellow-background px-2 py-1 text-caption-1-regular text-status-yellow-text', 'data-stalled-line': '' }, 'AI 上次没有正常结束，这张卡不会再被自动派单 —— 需要手动「重新派单」')
+      : null,
+    /* 派单零产出：连着几轮建了会话却 0 工具调用 —— 这张卡一直在空转，必须一眼能看见。 */
+    zeroOutput
+      ? h('div', { className: 'rounded-md bg-background-tertiary-error px-2 py-1 text-caption-1-regular text-text-error-primary', 'data-zero-output-line': '' },
+          `AI 连着 ${Number(dispatchSummary.zeroOutputRounds) || 0} 轮零产出（建了会话但 0 次工具调用）—— 派单在空转，${String(dispatchSummary.remediation?.action ?? '看卡上「派单记录」里的错误码')}`)
+      : null,
+    /* 上一轮派单是错误轮：错误码与处置建议直接摊在卡上，别让人去翻日志。 */
+    dispatchError
+      ? h('div', { className: 'rounded-md bg-background-tertiary-error px-2 py-1 text-caption-1-regular text-text-error-primary', 'data-dispatch-error-line': dispatchErrorCode },
+          `上次派单失败（${dispatchErrorCode}）—— ${String(dispatchSummary.remediation?.action ?? dispatchSummary.lastErrorMessage ?? '看卡上「派单记录」')}`)
+      : null,
+    /* 死锁熔断改派（D4）：稿作者就是本列负责人，平台已改派给非作者。 */
+    dispatchDeadlock !== null && String(dispatchDeadlock.reason ?? '') === 'author-is-column-owner'
+      ? h('div', { className: 'rounded-md bg-status-yellow-background px-2 py-1 text-caption-1-regular text-status-yellow-text', 'data-dispatch-deadlock-line': '' },
+          `稿作者就是本列负责人，平台已改派给非作者复核${dispatchDeadlock.suggestedReviewer ? `（${String(dispatchDeadlock.suggestedReviewer)}）` : ''}`)
       : null,
     h('div', { className: FOOT },
       task.dueAt > 0 ? h('span', { className: `${META_ITEM}${overdue ? ' ' + DANGER : ''}`, 'data-overdue': overdue ? '1' : '0', 'data-due': '' }, `${fmtDate(task.dueAt)}${overdue ? ' 逾期' : ''}`) : null,

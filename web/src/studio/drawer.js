@@ -2217,6 +2217,58 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                         ? `上一轮已结束并推进到下一列 · ${ownerLabel(state.config ?? {}, { kind: 'expert', id: task.dispatch.expert ?? '' }) || 'AI'}`
                         : `上一轮已结束但没有换列（第 ${Number(task.dispatch.attempts) || 1} 次）：冷却后平台会自动再派一次，次数用完挂阻塞等补指令`)
                     : '这张卡还没有派给 AI'),
+          /* 派单矩阵（方案 D5 · REQ-2026-002 p1）：这一轮派单到底跑没跑、跑出了什么。
+             数据是服务端算好的 task.dispatch.summary（口径见 src/host/dispatch-observability.js），
+             前端只负责摊开给人看，不自己推断 —— 以前这里只有一个「又派了一轮」，
+             「建了会话、0 工具调用、0 token」的静默秒退在界面上完全看不出来。 */
+          (() => {
+            const summary = task.dispatch?.summary ?? null
+            const runs = Array.isArray(task.dispatch?.runs) ? task.dispatch.runs : []
+            if (summary === null && runs.length === 0) return null
+            const tokens = summary?.tokens ?? {}
+            const outcome = String(summary?.lastOutcome ?? '')
+            const errorCode = String(summary?.lastErrorCode ?? '')
+            const cells = [
+              { key: 'rounds', label: '轮次', value: String(summary?.rounds ?? runs.length) },
+              { key: 'turns', label: '回合', value: String(summary?.turns ?? 0) },
+              { key: 'toolcalls', label: '工具调用', value: String(summary?.toolCalls ?? 0) },
+              { key: 'tokens', label: 'token', value: String(tokens.total ?? 0) },
+            ]
+            return h('div', { className: PANEL, 'data-dispatch-matrix': '' },
+              h('div', { className: LABEL }, '派单矩阵（这一轮到底跑没跑）'),
+              h('div', { className: C1 },
+                cells.map(cell => h('span', {
+                  key: cell.key,
+                  className: 'rounded bg-background-secondary-default px-2 py-1 text-caption-1-regular text-text-secondary',
+                  'data-dispatch-matrix-cell': cell.key,
+                }, `${cell.label} ${cell.value}`)),
+                h('span', {
+                  className: 'rounded bg-background-secondary-default px-2 py-1 text-caption-1-regular text-text-secondary',
+                  'data-dispatch-matrix-outcome': outcome,
+                }, `最近结果 ${outcome === '' ? '未知' : outcome}`),
+              ),
+              errorCode !== ''
+                ? h('div', { className: 'text-caption-1-regular text-text-error-primary', 'data-dispatch-matrix-error': errorCode },
+                    `错误码 ${errorCode}${summary?.remediation?.action ? ` —— ${summary.remediation.action}` : ''}`)
+                : null,
+              summary?.zeroOutput === true
+                ? h('div', { className: 'text-caption-1-regular text-text-error-primary', 'data-dispatch-matrix-zero': String(summary?.zeroOutputRounds ?? 0) },
+                    `连续 ${String(summary?.zeroOutputRounds ?? 0)} 轮零产出（建了会话但 0 次工具调用）—— 派单在空转`)
+                : null,
+              task.dispatch?.deadlock !== null && task.dispatch?.deadlock !== undefined && String(task.dispatch.deadlock.reason ?? '') === 'author-is-column-owner'
+                ? h('div', { className: 'text-caption-1-regular text-text-secondary', 'data-dispatch-matrix-deadlock': '1' },
+                    `死锁熔断：稿作者就是本列负责人，已改派给非作者${task.dispatch.deadlock.suggestedReviewer ? `（${String(task.dispatch.deadlock.suggestedReviewer)}）` : ''}`)
+                : null,
+              runs.length > 0
+                ? h('div', { className: C4, 'data-dispatch-runs': String(runs.length) },
+                    runs.slice(-6).map(run => h('div', {
+                      key: `${run.at ?? ''}-${run.expert ?? ''}-${run.startedAt ?? ''}`,
+                      className: 'text-caption-1-regular text-text-secondary',
+                      'data-dispatch-run': String(run.outcome ?? ''),
+                    }, `${fmtTime(run.endedAt || run.at || 0)} · ${ownerLabel(state.config ?? {}, { kind: 'expert', id: run.expert ?? '' }) || String(run.expert ?? '未知')} · ${Number(run.turns) || 0} 回合 / ${Number(run.toolCalls) || 0} 次工具调用 · ${String(run.outcome ?? 'unknown')}${run.errorCode ? `（${String(run.errorCode)}）` : ''}`)))
+                : null,
+            )
+          })(),
           policy === null ? null : (() => {
             const cfg = policy.configured ?? {}
             const expertId = (picked.startsWith('expert:') ? picked.slice('expert:'.length) : picked) || task.dispatch?.expert || task.expert || ''

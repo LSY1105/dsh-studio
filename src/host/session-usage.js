@@ -2,12 +2,13 @@
 // 用 zstd 解压（宿主上本来就有），按 mtime 缓存，避免每刷新一次效能页都重解一遍。
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { open, readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { isSubscriptionModel, parseUsageLines, priceOf as priceOfModel, summarizeUsage } from './usage.js'
 import { decodeZstdLog } from './zstd-log.js'
 import { profileSession } from './context-profile.js'
+import { settlementFromLog } from './dispatch-observability.js'
 
 const run = promisify(execFile)
 const CACHE = new Map()
@@ -210,4 +211,152 @@ export function aggregateUsage(sessions, tasks, prices, costOf, priceOf) {
     unpricedModels: [...unpriced.entries()].map(([model, calls]) => ({ model, calls })).sort((a, b) => b.calls - a.calls).slice(0, 10),
     experts: [...byExpert.values()].map((row) => ({ ...row, cost: round(row.cost) })).sort((a, b) => b.total - a.total),
   }
+}
+
+/* ---------------------------------------------------------------------------
+ * 派单结算的 IO 半边（方案 D1 · REQ-2026-002 p1）
+ *
+ * 「这一轮派单到底跑没跑」以前只能翻日志推断。现在 dispatcher 结算一轮时
+ * 调 readSessionSettlement()，把结构化事件挂到卡上的 dispatch.runs。
+ * ------------------------------------------------------------------------- */
+
+/**
+ * 找到某个 sessionId 的日志文件。
+ * 会话换代后目录名带 -g<N> 后缀（issue #243），所以除同名外还认「同前缀 + 后缀」，
+ * 取最近改动的那个。
+ */
+export async function findSessionLog(sessionId, root = sessionsRoot()) {
+  const want = String(sessionId ?? '').trim()
+  if (want === '') return ''
+  let workspaces = []
+  try { workspaces = await readdir(root) } catch { return '' }
+  let best = { file: '', mtime: 0 }
+  for (const workspace of workspaces) {
+    let entries = []
+    try { entries = await readdir(join(root, workspace)) } catch { continue }
+    for (const entry of entries) {
+      if (entry !== want && entry.startsWith(`${want}-`) === false) continue
+      const file = join(root, workspace, entry, 'session.v4.jsonl.zstd')
+      let mtimeMs = 0
+      try { mtimeMs = (await stat(file)).mtimeMs } catch { continue }
+      if (mtimeMs > best.mtime) best = { file, mtime: mtimeMs }
+    }
+  }
+  return best.file
+}
+
+/** 计量侧的口径 C：~/.dsh/fast-mode-metrics.jsonl（每行一个 step 的计量）。 */
+export function fastModeFile() {
+  const override = String(process.env.DSH_HOME ?? '').trim()
+  const home = override === '' ? join(homedir(), '.dsh') : override
+  return join(home, 'fast-mode-metrics.jsonl')
+}
+
+const FAST_INDEX = { file: '', offset: 0, index: new Map() }
+
+function parseFastRow(line) {
+  const trimmed = String(line ?? '').trim()
+  if (trimmed === '' || trimmed[0] !== '{') return null
+  let row = null
+  try { row = JSON.parse(trimmed) } catch { return null }
+  const sid = String(row?.sid ?? '').trim()
+  if (sid === '') return null
+  const number = field => {
+    const value = Number(row?.[field])
+    return Number.isFinite(value) && value > 0 ? value : 0
+  }
+  return {
+    sid,
+    llmMs: number('llmMs'),
+    calls: number('calls'),
+    errors: number('errors'),
+    input: number('input'),
+    output: number('output'),
+    cacheRead: number('cacheRead'),
+    route: String(row?.route ?? '').trim(),
+  }
+}
+
+/**
+ * 增量读计量文件：只读新增的那一段（文件一直在长，全量扫每轮都太贵）。
+ * 返回 sid → 累计量的 Map。
+ */
+async function fastModeIndex(file) {
+  let size = 0
+  try { size = (await stat(file)).size } catch { return FAST_INDEX.index }
+  if (FAST_INDEX.file !== file) {
+    FAST_INDEX.file = file
+    FAST_INDEX.offset = 0
+    FAST_INDEX.index = new Map()
+  }
+  if (size < FAST_INDEX.offset) {
+    /* 文件被截断/换过：重来一遍。 */
+    FAST_INDEX.offset = 0
+    FAST_INDEX.index = new Map()
+  }
+  if (size === FAST_INDEX.offset) return FAST_INDEX.index
+  const handle = await open(file, 'r')
+  try {
+    const length = size - FAST_INDEX.offset
+    const buffer = Buffer.alloc(length)
+    await handle.read(buffer, 0, length, FAST_INDEX.offset)
+    const chunk = buffer.toString('utf8')
+    const parts = chunk.split('\n')
+    const tail = parts.pop() ?? ''   /* 最后一段可能还没写完：留着下次再读。 */
+    for (const line of parts) {
+      const row = parseFastRow(line)
+      if (row === null) continue
+      const previous = FAST_INDEX.index.get(row.sid) ?? { llmMs: 0, calls: 0, errors: 0, input: 0, output: 0, cacheRead: 0, route: '' }
+      previous.llmMs += row.llmMs
+      previous.calls += row.calls
+      previous.errors += row.errors
+      previous.input += row.input
+      previous.output += row.output
+      previous.cacheRead += row.cacheRead
+      if (row.route !== '') previous.route = row.route
+      FAST_INDEX.index.set(row.sid, previous)
+    }
+    FAST_INDEX.offset += Buffer.byteLength(chunk) - Buffer.byteLength(tail)
+  } finally {
+    await handle.close()
+  }
+  return FAST_INDEX.index
+}
+
+/** 某个 sid 的计量累计（口径 C）；读不到就返回 null。 */
+export async function readFastModeFor(sid, options = {}) {
+  const want = String(sid ?? '').trim()
+  if (want === '') return null
+  const file = options.file ?? fastModeFile()
+  const index = await fastModeIndex(file)
+  const row = index.get(want)
+  if (row === undefined) return null
+  return { ...row }
+}
+
+/**
+ * 读一轮派单的结算（日志侧 + 计量侧）。
+ * 读不到就返回 null —— 结算失败不该把派单本身弄挂。
+ */
+export async function readSessionSettlement(sessionId, options = {}) {
+  const file = options.file ?? await findSessionLog(sessionId)
+  if (file === '') return null
+  let text = ''
+  try { text = await readLogText(file) } catch { return null }
+  const settlement = settlementFromLog(text, {
+    sid: String(sessionId ?? ''),
+    cardId: String(options.cardId ?? ''),
+    expert: String(options.expert ?? ''),
+    attempts: Number(options.attempts ?? 0) || 0,
+    since: Number(options.since ?? 0) || 0,
+    at: Date.now(),
+  })
+  const fast = await readFastModeFor(sessionId)
+  if (fast !== null) {
+    settlement.llmMs = fast.llmMs
+    settlement.llmCalls = fast.calls
+    settlement.errors = fast.errors
+    if (settlement.model === '') settlement.model = fast.route
+  }
+  return settlement
 }

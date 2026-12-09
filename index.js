@@ -2605,7 +2605,7 @@ export function apply(ctx) {
   deleteProjectFolder: (store, projectId) => deleteProjectFolder(store, projectId, larkJson) })
     configureAgentsRoutes({ publicState, readJsonBody, sendJson, getDispatcher: () => activeDispatcher, compactSession: (id, options) => { if (activeDispatcher === undefined) throw new Error('dispatcher not available yet'); return compactStoredSession(dispatcherDeps(activeDispatcher), id, options) } })
     configureConnectRoutes({ mirrorCardsToBitable, applyConfig, installedPackages, publicState, readJsonBody, resolvePackageName, runPluginCli, sendJson, upsertById, getSyncTimer: () => syncTimer })
-    configureAdminRoutes({ applyConfig, checkToolAccess, getSkills: () => activeSkills, getWorkspaceRegistry: () => ctx.get?.('workspaceRegistry'), operatorFromSessionId, operatorOf, publicState, readJsonBody, sendJson })
+    configureAdminRoutes({ applyConfig, checkToolAccess, getSkills: () => activeSkills, getWorkspaceRegistry: () => ctx.get?.('workspaceRegistry'), listModels: () => listModels(ctx), operatorFromSessionId, operatorOf, publicState, readJsonBody, sendJson })
     configureSkillsRoutes({ isSkillName, readJsonBody, sendJson, skillFromMarkdown, skillFromZip, skillsRoot, getSkills: () => activeSkills, getRuntimeSkills: () => ctx.get?.('skills') })
     configureInsightsRoutes({ readJsonBody, getDispatcher: () => activeDispatcher, sendJson, buildMetrics, buildAnalytics, workloadReport, burndownReport, stalledCtx: currentStalledCtx })
     configureReleasesRoutes({ sendJson, readJsonBody, publicState, releaseGate, releaseNotes, releaseRequirements, releaseRuleViolations, releaseDeploys })
@@ -2630,7 +2630,7 @@ export function apply(ctx) {
       autoBugFromCase,
   mirrorCardsToBitable,
       publicState,
-      upsertById,
+      upsertById, listModels: () => listModels(ctx),
     })
     configureAuthRoutes({ sendJson, readJsonBody, recordAudit, recordLogin, issueSession, sessionOf, operatorOf, ldapAuthenticate, ldapLookup, ldapAttr, sessions: SESSIONS, sessionKeyFor, clearSessions: () => { SESSIONS.clear(); SESSION_STORE?.clearSessions?.() }, dropSession: token => SESSION_STORE?.dropSession?.(token), hasSessionStore: () => SESSION_STORE !== null, publicState })
     dispatcher = new Dispatcher(dispatcherCtx, store)

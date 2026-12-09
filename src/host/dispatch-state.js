@@ -48,11 +48,18 @@ export const HANDOFF_MAX_ATTEMPTS = 3
 
 /** 永久性派单错误：重试只会白烧时间和 token。
  *  issue #243 实测：凭据缺失时同一张卡 5 秒一轮重试满了 69 轮（全会话 55% 的轮次、0 产出）。
- *  返回「人话原因」或不返回（空串）= 可重试。 */
+ *  返回「人话原因」或不返回（空串）= 可重试。
+ *
+ *  2026-12-09 补（REQ-2026-002 / p1 · FM-3 · 方案 D2）：专家 model 写成裸 id 时，
+ *  pi-ai 会报 `UNKNOWN_MODEL: provider "minimax-cn" has no configured model "deepseek-v4.1-flash"`。
+ *  这类错误重试一万次也是一样的 —— 以前它落在「可重试」分支，于是每张卡白白退避重试 5 次，
+ *  实测 67/74 轮都是它（85% 的派单会话是「建了会话、0 产出」的静默秒退）。
+ *  现在归入永久错误：立刻提示改配置，别再烧并发额度。 */
 export function permanentAgentError(message) {
   const value = String(message ?? '')
   if (value === '') return ''
   if (/MISSING_CREDENTIAL|no API key|invalid api key|unauthorized|forbidden|\b401\b|\b403\b/i.test(value)) return '凭据没配好'
+  if (/UNKNOWN_MODEL|has no configured model/i.test(value)) return '模型路由错误：model 必须写成 provider/model'
   if (/no available channel|model not found|\b404\b/i.test(value)) return '模型或通道不可用'
   if (/\b400\b/.test(value) && !/\b429\b/.test(value)) return '请求被模型服务拒绝'
   return ''

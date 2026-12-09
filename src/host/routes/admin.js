@@ -1,12 +1,14 @@
 import { sanitizeAccess } from '../domain.js'
 import { accessAdmins, withAdminFallback } from '../access.js'
 import { applySeedImport, buildSeedExport, parseSeedImport } from '../seed-package.js'
-const INJECTED = ["applyConfig","checkToolAccess","getSkills","getWorkspaceRegistry","operatorFromSessionId","operatorOf","publicState","readJsonBody","sendJson"]
+import { assertExpertModels, changedExperts } from '../model-check.js'
+const INJECTED = ["applyConfig","checkToolAccess","getSkills","getWorkspaceRegistry","listModels","operatorFromSessionId","operatorOf","publicState","readJsonBody","sendJson"]
 let host = {
   applyConfig: () => {},
   checkToolAccess: () => {},
   getSkills: () => undefined,
   getWorkspaceRegistry: () => undefined,
+  listModels: async () => [],
   operatorFromSessionId: () => {},
   operatorOf: () => {},
   publicState: () => {},
@@ -83,6 +85,23 @@ if (method === 'POST' && route === '/config') {
   /* 文档出口的写入层校验（REQ-2026-003 p3）：形状错 / WeKnora 没配全 → 400 结构化体，
      让调用方看到「哪个键错、缺什么、影响哪些范围」。其它错误继续往上抛给全局 catch。
      applyConfig 在 store.mutate 里抛错时状态已回滚，所以这里返回 400 时是「一项都没落库」。 */
+  /* 模型路由体检（方案 D3 · REQ-2026-002 p1 / FM-3）：
+     改专家的 model 时，裸 id（没有 provider）或本机目录里没有的 provider/model 直接 400，
+     并回显「本机可用的是 …」。以前这种写法只在派单失败后才暴露（UNKNOWN_MODEL 秒退）。
+     只校验**这次改了 model 的**专家：库里早就有的陈旧写法不该把不相干的配置保存一起挡死。 */
+  if (Array.isArray(body?.experts)) {
+    const touched = changedExperts(store.snapshot().config.experts, body.experts)
+    if (touched.length > 0) {
+      const catalog = await host.listModels()
+      try {
+        assertExpertModels(touched, catalog)
+      } catch (error) {
+        if (error?.code !== 'model_invalid') throw error
+        host.sendJson(res, 400, { ok: false, code: error.code, error: error.message, problems: error.problems ?? [] })
+        return true
+      }
+    }
+  }
   try {
     await host.applyConfig(store, body)
   } catch (error) {

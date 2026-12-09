@@ -33,6 +33,7 @@ import {
   text } from '../domain.js'
 import { runSuite } from '../executor.js'
 import { caseNeedsRerun, requirementDocUpdatedAt } from '../impact.js'
+import { assertExpertModels, changedExperts } from '../model-check.js'
 
 /** 请求落在哪个地址上（用于"没配测试环境时回退到宿主自身"）。 */
 function originOf(req) {
@@ -41,7 +42,7 @@ function originOf(req) {
   return host === '' ? '' : `${proto}://${host}`
 }
 
-const INJECTED = ['sendJson', 'readJsonBody', 'recordAudit', 'createTask', 'updateTask', 'commentTask', 'runTaskCases', 'syncArtifact', 'getDispatcher', 'applyConfig', 'autoBugFromCase', 'publicState', 'upsertById']
+const INJECTED = ['sendJson', 'readJsonBody', 'recordAudit', 'createTask', 'updateTask', 'commentTask', 'runTaskCases', 'syncArtifact', 'getDispatcher', 'applyConfig', 'autoBugFromCase', 'publicState', 'upsertById', 'listModels']
 
 let host = {
   sendJson: () => {},
@@ -56,6 +57,7 @@ let host = {
   autoBugFromCase: () => null,
   publicState: () => ({}),
   upsertById: () => [],
+  listModels: async () => [],
 }
 
 /** 卡片（任务 / 专家 / 列）相关路由。宿主能力由 configureTaskRoutes() 注入。 */
@@ -277,7 +279,24 @@ export async function handleTaskRoute({ method, route, req, res, store, url }) {
     if (wantedRole !== '' && !roles.includes(wantedRole)) {
       throw new Error(`角色「${wantedRole}」不在 config.roles 里：可选 ${roles.join(' / ')}；要新增岗位先到「设置 → 角色位」把它加上`)
     }
-    await host.applyConfig(store, { experts: host.upsertById(store.snapshot().config.experts, incoming) })
+    /* 模型路由体检（方案 D3 · REQ-2026-002 p1 / FM-3）：
+       model 必须写成 provider/model 且在本机授权目录里。裸 id 以前会被 dispatcher
+       挂到唯一 provider 下 → 每轮 UNKNOWN_MODEL 秒退。现在在**保存时**就拒，
+       并回显能直接抄的候选值。目录拿不到时不拦（宿主可能没 llm 服务）。 */
+    const before = store.snapshot().config.experts
+    const next = host.upsertById(before, incoming)
+    const touched = changedExperts(before, next)
+    if (touched.length > 0) {
+      const catalog = await host.listModels()
+      try {
+        assertExpertModels(touched, catalog)
+      } catch (error) {
+        if (error?.code !== 'model_invalid') throw error
+        host.sendJson(res, 400, { ok: false, code: error.code, error: error.message, problems: error.problems ?? [] })
+        return true
+      }
+    }
+    await host.applyConfig(store, { experts: next })
     // 把保存后的集合一起返回：脚本 / 前端不用再猜刚存的是哪一条。
     const saved = store.snapshot().config.experts
     const record = saved.find(entry => entry.id === cleanId(incoming.id ?? incoming.name, 'expert')) ?? saved[saved.length - 1]
