@@ -134,9 +134,13 @@ export function appendRun(runs, run, limit = DISPATCH_RUN_LIMIT) {
 }
 
 /**
- * 汇总最近几轮结算 —— 看板「派单矩阵」要的那几个数。
+ * 汇总**传入的这一批**结算 —— 看板「派单矩阵」要的那几个数。
  * zeroOutput = 连续两轮 toolCalls=0（方案 D5：直接标红「派单零产出」）。
  * runs 按时间正序（最早在前），所以「最后一轮」是数组最后一个。
+ *
+ * ⚠ 口径提醒（REQ-2026-002 / p1，架构师评审 F2）：本函数是**窗口口径** ——
+ * 只对传进来的这批明细求和。传进来的是「最近 N 轮」，它就会缩水。
+ * 看板矩阵与对外发布的累计数请用 summarizeLedger()（累计口径）。
  */
 export function summarizeRuns(runs) {
   const list = Array.isArray(runs) ? runs.filter(item => item !== null && typeof item === 'object') : []
@@ -169,6 +173,133 @@ export function summarizeRuns(runs) {
     zeroOutput: zeroStreak >= 2,
     effective: list.some(item => Number(item?.toolCalls ?? 0) > 0),
     remediation: remediationFor(last?.errorCode, last?.errorMessage),
+  }
+}
+
+/**
+ * 累计账本（**口径 A**）：看板矩阵那几个数是**累计的**，不随明细窗口截断而缩水。
+ *
+ * 为什么（REQ-2026-002 / p1 · 架构师评审 F2）：
+ * 明细 runs 只保留最近 DISPATCH_RUN_LIMIT 轮（/state 每轮全量下发，体积所限）。
+ * 如果 summary 直接对窗口求和，看板上「轮次 6」会被读成「这张卡总共只派了 6 轮」——
+ * 与 a2 基线（studio_costs：69 次派单、平均 97 秒）口径打架，成本被低估。
+ * 所以三样东西各司其职：
+ *   dispatch.runs    = 最近 N 轮**明细**（会截断，给人看每一轮发生了什么）
+ *   dispatch.totals  = **累计**账本（不截断，这张卡一共派了几轮/调了多少工具/烧了多少 token）
+ *   dispatch.summary = 看板读的那份：数字取累计口径，最近一轮的事实在最前面
+ */
+export function emptyTotals() {
+  return {
+    rounds: 0,
+    turns: 0,
+    toolCalls: 0,
+    retries: 0,
+    tokens: { input: 0, output: 0, cacheRead: 0, total: 0 },
+    errorCodes: {},
+    effectiveRounds: 0,
+    zeroOutputStreak: 0,
+  }
+}
+
+function num(value) {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+/** 把一轮结算并进累计账本（纯函数：同一份账本 + 同一轮 ⇒ 同一份结果，可重放）。 */
+export function accumulateTotals(totals, run) {
+  const base = emptyTotals()
+  const prior = totals !== null && typeof totals === 'object' ? totals : base
+  const priorTokens = prior.tokens !== null && typeof prior.tokens === 'object' ? prior.tokens : base.tokens
+  const errorCodes = { ...(prior.errorCodes ?? {}) }
+  const code = String(run?.errorCode ?? '').trim()
+  if (code !== '') errorCodes[code] = num(errorCodes[code]) + 1
+  const toolCalls = num(prior.toolCalls) + num(run?.toolCalls)
+  return {
+    rounds: num(prior.rounds) + 1,
+    turns: num(prior.turns) + num(run?.turns),
+    toolCalls,
+    retries: num(prior.retries) + num(run?.retries),
+    tokens: {
+      input: num(priorTokens.input) + num(run?.input),
+      output: num(priorTokens.output) + num(run?.output),
+      cacheRead: num(priorTokens.cacheRead) + num(run?.cacheRead),
+      total: num(priorTokens.total) + num(run?.total),
+    },
+    errorCodes,
+    effectiveRounds: num(prior.effectiveRounds) + (num(run?.toolCalls) > 0 ? 1 : 0),
+    /* 连续零产出是**累计**口径：窗口截断后也不能把「连续 9 轮」缩成 6。 */
+    zeroOutputStreak: num(run?.toolCalls) > 0 ? 0 : num(prior.zeroOutputStreak) + 1,
+  }
+}
+
+/** 老卡迁移：只有明细时，反推一个保守的账本（只覆盖窗口内的量）。 */
+export function totalsFromRuns(runs) {
+  const list = Array.isArray(runs) ? runs.filter(item => item !== null && typeof item === 'object') : []
+  return list.reduce((totals, run) => accumulateTotals(totals, run), emptyTotals())
+}
+
+/** 老卡迁移：只有旧版 summary（窗口口径）时，把它当种子用（历史不归零）。 */
+export function totalsFromSummary(summary) {
+  if (summary === null || typeof summary !== 'object') return null
+  const tokens = summary.tokens !== null && typeof summary.tokens === 'object' ? summary.tokens : {}
+  const errorCodes = {}
+  for (const item of Array.isArray(summary.errorCodes) ? summary.errorCodes : []) {
+    const code = String(item?.code ?? '').trim()
+    if (code === '') continue
+    errorCodes[code] = num(item?.count)
+  }
+  return {
+    rounds: num(summary.rounds),
+    turns: num(summary.turns),
+    toolCalls: num(summary.toolCalls),
+    retries: num(summary.retries),
+    tokens: {
+      input: num(tokens.input),
+      output: num(tokens.output),
+      cacheRead: num(tokens.cacheRead),
+      total: num(tokens.total),
+    },
+    errorCodes,
+    effectiveRounds: summary.effective === true ? 1 : 0,
+    zeroOutputStreak: num(summary.zeroOutputRounds),
+  }
+}
+
+/**
+ * 看板矩阵读的那份 summary（**累计口径**）：数字取累计账本，
+ * 「最近一轮」的事实在前面（lastOutcome / lastErrorCode / 处置建议）。
+ * window 字段说明明细只留最近 N 轮 —— 人看到「累计 12 轮」时知道下面只列 6 轮明细。
+ */
+export function summarizeLedger(totals, runs) {
+  const list = Array.isArray(runs) ? runs.filter(item => item !== null && typeof item === 'object') : []
+  const last = list.length > 0 ? list[list.length - 1] : null
+  const account = totals !== null && typeof totals === 'object' ? totals : emptyTotals()
+  const accountTokens = account.tokens !== null && typeof account.tokens === 'object' ? account.tokens : emptyTotals().tokens
+  const codes = Object.entries(account.errorCodes ?? {})
+    .map(([code, count]) => ({ code, count: num(count) }))
+    .filter(item => item.code !== '')
+    .sort((left, right) => right.count - left.count || left.code.localeCompare(right.code))
+  return {
+    rounds: num(account.rounds),
+    turns: num(account.turns),
+    toolCalls: num(account.toolCalls),
+    retries: num(account.retries),
+    tokens: {
+      input: num(accountTokens.input),
+      output: num(accountTokens.output),
+      cacheRead: num(accountTokens.cacheRead),
+      total: num(accountTokens.total),
+    },
+    lastOutcome: String(last?.outcome ?? ''),
+    lastErrorCode: String(last?.errorCode ?? ''),
+    lastErrorMessage: String(last?.errorMessage ?? ''),
+    errorCodes: codes,
+    zeroOutputRounds: num(account.zeroOutputStreak),
+    zeroOutput: num(account.zeroOutputStreak) >= 2,
+    effective: num(account.effectiveRounds) > 0,
+    remediation: remediationFor(last?.errorCode, last?.errorMessage),
+    window: { limit: DISPATCH_RUN_LIMIT, rounds: list.length },
   }
 }
 

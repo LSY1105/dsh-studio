@@ -11,35 +11,82 @@
  */
 import {
   DEADLOCK_MAX_ROUNDS,
+  accumulateTotals,
   appendRun,
   columnOwnerIds,
   deadlockDecision,
   designAuthorIds,
   rankReviewerCandidates,
-  summarizeRuns,
+  summarizeLedger,
+  totalsFromRuns,
+  totalsFromSummary,
 } from './dispatch-observability.js'
 import { readSessionSettlement } from './session-usage.js'
 import { emitEvent } from './events.js'
 
-/** 印记是整条替换的：上一轮攒下的结算（runs/summary）要跟着走，否则每派一轮就抹一次。
+/** 账本字段：写 task.dispatch 时**必须带着走**的那几个。
+ *  印记（dispatch）是整条替换的，账本不是 —— 账本是这张卡的历史：
+ *  runs（最近几轮明细）/ totals（累计）/ summary（看板矩阵读的那份）/ deadlock（熔断标记）。 */
+export const DISPATCH_LEDGER_KEYS = ['runs', 'totals', 'summary', 'deadlock']
+
+/** 印记是整条替换的：上一轮攒下的结算（runs/totals/summary）要跟着走，否则每轮结算把上一轮抹掉。
  *  熔断标记（deadlock）同样要带走 —— 改派那一轮是 markDispatch 整条替换印记，
- *  标记不跟过去，卡上就看不出「这一轮是被熔断改派来的」。 */
+ *  标记不跟过去，卡上就看不出「这一轮是被熔断改派来的」。
+ *
+ *  ⚠ 通则（REQ-2026-002 / p1 · 架构师评审 F1）：**凡是写 task.dispatch 的地方都要带账本**。
+ *  以前 abortTask 直接 markDispatch 整条替换（印记里没有 runs/summary），
+ *  一次「停止」就把这张卡攒下的结算抹光 —— 看板矩阵空了，看起来像「从没跑过」。
+ *  账本字段清单见 DISPATCH_LEDGER_KEYS；markDispatch 自己也有一层兜底
+ *  （印记没带账本时从旧印记继承），所以以后新加的调用点忘了 carry 也不会再丢历史。 */
 export function carryRuns(imprint, prior) {
   const runs = Array.isArray(prior?.runs) ? prior.runs : []
   const kept = { ...imprint }
   if (runs.length > 0) {
     kept.runs = runs
-    kept.summary = prior?.summary ?? summarizeRuns(runs)
+    /* 累计账本（口径 A）：老卡没有 totals 时用明细反推一个保守值。 */
+    kept.totals = prior?.totals ?? totalsFromRuns(runs)
+    kept.summary = prior?.summary ?? summarizeLedger(kept.totals, runs)
+  } else if (prior?.summary !== undefined && prior?.summary !== null) {
+    /* 老卡：只有汇总没有明细 —— 照样带过去，别把历史清零。 */
+    kept.summary = prior.summary
+    kept.totals = prior?.totals ?? totalsFromSummary(prior.summary)
   }
   if (prior?.deadlock !== undefined && prior?.deadlock !== null) kept.deadlock = prior.deadlock
   return kept
 }
 
 /**
+ * 写一张卡的派单印记（不经工具的字段白名单）。
+ *
+ *  印记是整条替换的，但**账本必须跟着走**（通则见上方 carryRuns）：
+ *  runs（最近几轮明细）/ totals（累计）/ summary（看板矩阵那份）/ deadlock（熔断标记）
+ *  是这张卡的历史账 —— 调用方忘了 carryRuns 时由这一层兜底继承。
+ *  以前 abortTask 直接整条替换（印记里没有账本），一次「停止」就把这张卡攒下的结算抹光：
+ *  看板矩阵空了、零产出红标没了，看起来像「这张卡从没跑过」（真机 2026-12-10）。
+ */
+export async function markDispatch(store, id, dispatch) {
+  await store.mutate(state => {
+    const task = state.tasks.find(entry => entry.id === id)
+    if (task === undefined) return
+    const prior = task.dispatch !== null && typeof task.dispatch === 'object' ? task.dispatch : {}
+    const next = { ...dispatch }
+    for (const key of DISPATCH_LEDGER_KEYS) {
+      if (next[key] === undefined && prior[key] !== undefined) next[key] = prior[key]
+    }
+    task.dispatch = next
+  })
+}
+
+/**
  * 这一轮的结算写回卡上（方案 D1 · REQ-2026-002 p1）。
  * 口径 A（会话日志）：回合数、工具调用、重试、token、错误码与文案。
  * 口径 C（fast-mode-metrics）：模型侧的耗时与调用数。
- * 写的是 dispatch.runs（滚动保留最近 12 轮）+ dispatch.summary（汇总），看板矩阵与红标都读它。
+ *
+ * 写三样（**口径必须一致，架构师评审 F2**）：
+ *   dispatch.runs    = 最近 6 轮**明细**（DISPATCH_RUN_LIMIT，会截断）
+ *   dispatch.totals  = **累计**账本（不随窗口截断；数字口径 = 累计）
+ *   dispatch.summary = 看板矩阵读的那份：数字取累计，最近一轮的事实在前
+ * 老卡没有 totals 时用旧 summary / 明细当种子（保守估计，只可能偏小，不会虚高）。
  *
  * since = 本轮派单时刻：同一张卡的多个轮次共用一个会话，不切增量就会把上一轮再数一遍。
  *
@@ -62,12 +109,17 @@ export async function recordSettlementFor(store, info, deps = {}) {
     const compact = { ...settlement }
     delete compact.cardId
     const runs = appendRun(Array.isArray(dispatch.runs) ? dispatch.runs : [], compact)
-    const summary = summarizeRuns(runs)
+    /* 累计账本（口径 A）：累计值不随明细窗口截断。
+       老卡没有 totals 时用旧 summary（窗口口径）或明细反推当种子 —— 历史不归零。 */
+    const seed = dispatch.totals ?? totalsFromSummary(dispatch.summary) ?? totalsFromRuns(dispatch.runs)
+    const totals = accumulateTotals(seed, compact)
+    const summary = summarizeLedger(totals, runs)
     /* 派单矩阵（方案 D5 的那几格）：直接摊在 dispatch 上，看板不用再自己算一遍。
        lastOutcome 非空 = 「有一次派单真跑过」；toolCalls>0 才算有效（方案 D1 的判据）。 */
     task.dispatch = {
       ...dispatch,
       runs,
+      totals,
       summary,
       lastOutcome: summary.lastOutcome,
       lastErrorCode: summary.lastErrorCode,

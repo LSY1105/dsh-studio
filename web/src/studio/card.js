@@ -86,6 +86,8 @@ function Card({ task, onOpen, config, requirements, onPickRequirement, onPickPro
   /* 派单结算（方案 D5 · REQ-2026-002 p1）：这一轮派单到底跑没跑，跑出了什么。
      服务端算好写在 task.dispatch.summary 里（口径见 src/host/dispatch-observability.js），
      前端不再自己猜 —— 猜出来的「正在处理」和实际的零产出经常对不上。
+     **累计口径**（架构师评审 F2）：summary.rounds/toolCalls/tokens 是这张卡的累计值，
+     不随明细窗口（只留最近 6 轮）缩水；零产出是「累计连续 N 轮 toolCalls=0」。
      zeroOutput = 连续 2 轮 toolCalls=0（建了会话却什么都没干）；这张卡在空转。 */
   const dispatchSummary = task.dispatch?.summary ?? null
   const zeroOutput = dispatchSummary !== null && dispatchSummary.zeroOutput === true

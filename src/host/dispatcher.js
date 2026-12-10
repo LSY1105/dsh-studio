@@ -13,7 +13,7 @@ import { planLine, testPlanSummary } from './test-plan.js'
 import { COLLABORATION_BRIEF, rolePlaybookFor } from './role-playbooks.js'
 import { compactTight, compactionAvailability, dispatcherDeps, healContexts } from './context-runtime.js'
 import { planDispatch } from './dispatch-order.js'
-import { applyDeadlockReassign, carryRuns, deadlockPlanFor, parkHandoff, recordSettlementFor } from './dispatch-deadlock.js'
+import { applyDeadlockReassign, carryRuns, deadlockPlanFor, markDispatch, parkHandoff, recordSettlementFor } from './dispatch-deadlock.js'
 import { emitEvent } from './events.js'
 import { runAutoComplete } from './auto-accept.js'
 import { loadTeamMemory, teamMemoryBlock } from './team-memory.js'
@@ -378,13 +378,10 @@ export function frozen(value) {
   return value
 }
 
-/** Write the dispatcher record of one card without going through the tool patch filter. */
-export async function markDispatch(store, id, dispatch) {
-  await store.mutate(state => {
-    const task = state.tasks.find(entry => entry.id === id)
-    if (task !== undefined) task.dispatch = dispatch
-  })
-}
+/** Write the dispatcher record of one card without going through the tool patch filter.
+ *  实现搬去 dispatch-deadlock.js（账本与印记是一件事：印记整条替换，账本必须跟着走）。
+ *  这里保留 re-export，外部 import 路径不变。 */
+export { markDispatch } from './dispatch-deadlock.js'
 
 /**
  * Hands a card to its role agent: one Session per card, bounded concurrency,
@@ -772,7 +769,13 @@ export class Dispatcher {
       if (info.taskId !== taskId) continue
       if (typeof expertId === 'string' && expertId !== '' && info.expert !== expertId) continue
       this.running.delete(slot)
-      markDispatch(this.store, info.taskId, { ...info, state: 'stopped', at: Date.now(), by: String(by).slice(0, 20) }).catch(() => {})
+      /* 停止也是整条替换印记 —— 但账本（结算轮次 / 累计 / 汇总 / 熔断标记）必须带着走。
+         以前这里直接把 info 铺上去（info 里没有账本），一次「停止」就把这张卡攒下的
+         结算抹光：看板矩阵空了、零产出红标没了，看起来像「这张卡从没派过」。
+         通则见 dispatch-deadlock.js 的 carryRuns（架构师评审 F1）。 */
+      const prior = this.store.snapshot().tasks.find(entry => entry.id === info.taskId)?.dispatch ?? null
+      const stoppedDispatch = carryRuns({ ...info, state: 'stopped', at: Date.now(), by: String(by).slice(0, 20) }, prior)
+      markDispatch(this.store, info.taskId, stoppedDispatch).catch(() => {})
       /* 停止也要留痕：以前只写 state，没人知道是谁什么时候停的，界面上只能说「被停止过」。
          现在记 by，卡上能直接写「11-11 13:46 由 人/agent 停止」。 */
       this.appendHistory(info.taskId, `停止：${info.expert} 的会话被中止（${String(by).slice(0, 20)}）`).catch(() => {})

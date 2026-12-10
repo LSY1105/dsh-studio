@@ -2228,14 +2228,18 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
             const tokens = summary?.tokens ?? {}
             const outcome = String(summary?.lastOutcome ?? '')
             const errorCode = String(summary?.lastErrorCode ?? '')
+            /* 口径 A（架构师评审 F2）：矩阵里的数字是**累计**的 —— 这张卡一共派了几轮、
+               烧了多少 token，不随下面明细窗口（只列最近 N 轮）缩水。
+               明细窗口的条数由服务端写在 summary.window 里，前端不自己数。 */
+            const windowLimit = Number(summary?.window?.limit) > 0 ? Number(summary.window.limit) : 6
             const cells = [
-              { key: 'rounds', label: '轮次', value: String(summary?.rounds ?? runs.length) },
-              { key: 'turns', label: '回合', value: String(summary?.turns ?? 0) },
-              { key: 'toolcalls', label: '工具调用', value: String(summary?.toolCalls ?? 0) },
-              { key: 'tokens', label: 'token', value: String(tokens.total ?? 0) },
+              { key: 'rounds', label: '累计轮次', value: String(summary?.rounds ?? runs.length) },
+              { key: 'turns', label: '累计回合', value: String(summary?.turns ?? 0) },
+              { key: 'toolcalls', label: '累计工具调用', value: String(summary?.toolCalls ?? 0) },
+              { key: 'tokens', label: '累计 token', value: String(tokens.total ?? 0) },
             ]
-            return h('div', { className: PANEL, 'data-dispatch-matrix': '' },
-              h('div', { className: LABEL }, '派单矩阵（这一轮到底跑没跑）'),
+            return h('div', { className: PANEL, 'data-dispatch-matrix': '', 'data-dispatch-matrix-caliber': 'cumulative' },
+              h('div', { className: LABEL }, '派单矩阵（累计口径：这张卡一共派了几轮、烧了多少）'),
               h('div', { className: C1 },
                 cells.map(cell => h('span', {
                   key: cell.key,
@@ -2247,6 +2251,8 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                   'data-dispatch-matrix-outcome': outcome,
                 }, `最近结果 ${outcome === '' ? '未知' : outcome}`),
               ),
+              h('div', { className: 'text-caption-1-regular text-text-secondary', 'data-dispatch-matrix-window': String(windowLimit) },
+                `明细只列最近 ${windowLimit} 轮（上面几个数是累计，不受这个窗口影响）`),
               errorCode !== ''
                 ? h('div', { className: 'text-caption-1-regular text-text-error-primary', 'data-dispatch-matrix-error': errorCode },
                     `错误码 ${errorCode}${summary?.remediation?.action ? ` —— ${summary.remediation.action}` : ''}`)
@@ -2261,7 +2267,7 @@ function Drawer({ task, state, onClose, onChanged, onOpenTask = null, onOpenRequ
                 : null,
               runs.length > 0
                 ? h('div', { className: C4, 'data-dispatch-runs': String(runs.length) },
-                    runs.slice(-6).map(run => h('div', {
+                    runs.slice(-windowLimit).map(run => h('div', {
                       key: `${run.at ?? ''}-${run.expert ?? ''}-${run.startedAt ?? ''}`,
                       className: 'text-caption-1-regular text-text-secondary',
                       'data-dispatch-run': String(run.outcome ?? ''),
