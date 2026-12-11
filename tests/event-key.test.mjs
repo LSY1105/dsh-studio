@@ -1,4 +1,6 @@
-// 事件幂等键（eventKey）：同一个键再次建卡返回既有卡，而不是新建一张（DEV-002 / REQ-2026-001 p8 C2）。
+// 事件幂等键（eventKey）：同一个键再次建卡返回既有卡，而不是新建一张。
+// 卡：DEV-002 / REQ-2026-002（req-7b92eb）功能点 p8「C2 Studio 侧幂等建卡」；
+// 口径来源：REQ-2026-001 p1《事件信封 v1 与物化规则 v1 ＋ 落地实施方案 v2》§4.10 研发开工包 C2。
 //
 // 为什么要这一层：信封去重算出来的 dedupKey 在重试时必须落到同一张卡上，
 // 否则一次重试就在看板上多出一张重复卡，评审和测试都得再跑一遍。
@@ -8,6 +10,9 @@
 //   ① 纯函数口径：sanitizeEventKey / findTaskByEventKey
 //   ② 源码接线守卫：函数写了但没接到建卡路径上 ⇒ 必须红
 //   ③ 真 HTTP 端到端：自己起插件（临时 DSH_HOME + 假 ctx + http.Server），打真 /studio-api 接口
+//
+// 测试名带 ASCII 标签（unit[U1..U4] / integration[I1..I3]）：看板用例要按层挑单条跑，
+// 而 Windows 的 shell 用例走 cmd.exe，命令行里带中文/竖线会被 cmd 当语法截断（cmd-args.js）。
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -19,7 +24,7 @@ import { EVENT_KEY_MAX, findTaskByEventKey, sanitizeEventKey } from '../src/host
 
 /* ── 一、纯函数口径 ──────────────────────────────────────────────────── */
 
-test('sanitizeEventKey：只认字符串/数字，别的形态一律当作没有键', () => {
+test('unit[U1] sanitizeEventKey：只认字符串/数字，别的形态一律当作没有键', () => {
   assert.equal(sanitizeEventKey(undefined), '')
   assert.equal(sanitizeEventKey(null), '')
   assert.equal(sanitizeEventKey(''), '')
@@ -30,14 +35,14 @@ test('sanitizeEventKey：只认字符串/数字，别的形态一律当作没有
   assert.equal(sanitizeEventKey(123), '123')
 })
 
-test('sanitizeEventKey：去控制字符、去首尾空白、超长截断', () => {
+test('unit[U2] sanitizeEventKey：去控制字符、去首尾空白、超长截断', () => {
   assert.equal(sanitizeEventKey('  k-1  '), 'k-1')
   assert.equal(sanitizeEventKey('a\u0000b\u001fc'), 'abc')
   assert.equal(sanitizeEventKey('x'.repeat(EVENT_KEY_MAX + 50)).length, EVENT_KEY_MAX)
   assert.ok(EVENT_KEY_MAX > 0, '上限必须是正数')
 })
 
-test('findTaskByEventKey：命中返回那张卡；空键/旧卡/无匹配都不命中', () => {
+test('unit[U3] findTaskByEventKey：命中返回那张卡；空键/旧卡/无匹配都不命中', () => {
   const cards = [{ id: 't-1', eventKey: 'k-1' }, { id: 't-2' }, { id: 't-3', eventKey: 'k-2' }]
   assert.equal(findTaskByEventKey(cards, 'k-1')?.id, 't-1')
   assert.equal(findTaskByEventKey(cards, ' k-1 ')?.id, 't-1', '查的键两边都要归一')
@@ -55,7 +60,7 @@ test('findTaskByEventKey：命中返回那张卡；空键/旧卡/无匹配都不
 
 /* ── 二、源码接线守卫（函数写了没接上也必须红） ───────────────────────── */
 
-test('接线守卫：建卡路径真的用上了 eventKey', () => {
+test('unit[U4] 接线守卫：建卡路径真的用上了 eventKey', () => {
   const index = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
   assert.match(index, /import \{ findTaskByEventKey, sanitizeEventKey \} from '\.\/src\/host\/event-key\.js'/, 'index.js 要引入事件键模块')
   assert.match(index, /eventKey: sanitizeEventKey\(input\.eventKey\)/, '卡上要落归一后的键')
@@ -132,7 +137,7 @@ after(async () => {
   try { rmSync(home, { recursive: true, force: true }) } catch {}
 })
 
-test('真 HTTP：同一个 eventKey 建两次 ⇒ 同一张卡，看板上不多一张（a1）', async () => {
+test('integration[I1] 真 HTTP：同一个 eventKey 建两次 ⇒ 同一张卡，看板上不多一张（a1）', async () => {
   const key = 'dedup-alpha'
   const first = await createCard({ title: '幂等建卡（第一次）', requirementId, type: 'dev', role: 'dev', eventKey: key })
   assert.equal(first.status, 200, JSON.stringify(first.body).slice(0, 300))
@@ -144,7 +149,7 @@ test('真 HTTP：同一个 eventKey 建两次 ⇒ 同一张卡，看板上不多
   assert.equal(cards.filter(card => card.eventKey === key).length, 1, '同键只落一张卡')
 })
 
-test('真 HTTP：卡上落 eventKey 字段，下发的 /state 里能看见（a2）', async () => {
+test('integration[I2] 真 HTTP：卡上落 eventKey 字段，下发的 /state 里能看见（a2）', async () => {
   const key = 'dedup-beta'
   const res = await createCard({ title: '幂等建卡（落键）', requirementId, type: 'dev', role: 'dev', eventKey: key })
   assert.equal(res.status, 200, JSON.stringify(res.body).slice(0, 300))
@@ -154,7 +159,7 @@ test('真 HTTP：卡上落 eventKey 字段，下发的 /state 里能看见（a2�
   assert.equal(card.eventKey, key, '/state 下发的卡上也有 eventKey')
 })
 
-test('真 HTTP 负控：换了 eventKey ⇒ 另一张卡；不传 eventKey ⇒ 旧路径照旧新建（a3）', async () => {
+test('integration[I3] 真 HTTP 负控：换了 eventKey ⇒ 另一张卡；不传 eventKey ⇒ 旧路径照旧新建（a3）', async () => {
   const one = await createCard({ title: '负控一', requirementId, type: 'dev', role: 'dev', eventKey: 'dedup-gamma' })
   const two = await createCard({ title: '负控二', requirementId, type: 'dev', role: 'dev', eventKey: 'dedup-delta' })
   assert.equal(one.status, 200)
