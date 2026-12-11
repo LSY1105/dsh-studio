@@ -95,3 +95,25 @@ test('schedule 信封的 lastErrorCode 从 payload 取', () => {
   assert.equal(ext.windowBucket, '2026-12-11', '非探针的 schedule 用 UTC 日桶')
   assert.equal(ext.probe, false)
 })
+
+// —— 架构评审 MUST-3：lastErrorCode 链路（顶层写法与 payload 写法折成同一个值）——
+test('MUST-3：顶层 lastErrorCode 折进信封扩展字段，进 ext 且与主键同源', () => {
+  const topLevel = sanitizeEnvelope({
+    ...scheduleSample(),
+    payload: { message: 'timeout' },
+    lastErrorCode: 'E_TIMEOUT'
+  })
+  const inPayload = sanitizeEnvelope(scheduleSample())
+  assert.equal(topLevel.lastErrorCode, 'E_TIMEOUT', '顶层写法必须折进信封扩展字段（原来被丢弃）')
+  assert.equal(topLevel.lastErrorCode, inPayload.lastErrorCode, '两种写法折出同一个值')
+  assert.equal(buildTrigger(topLevel).ext.lastErrorCode, 'E_TIMEOUT', 'ext.lastErrorCode 不能是空串')
+  assert.equal(topLevel.dedupKey, inPayload.dedupKey, '错误码与主键同源：两种写法同一个主键')
+})
+
+// —— 架构评审 SHOULD-1：探针类封顶 p3（无人值守场景不许自己叫成事故）——
+test('SHOULD-1：探针类事件封顶 p3（显式给 p0/p1 也不许抬高）', () => {
+  assert.equal(severityFor({ cause: 'schedule', probe: true, severity: 'p0' }), 'p3')
+  assert.equal(severityFor({ cause: 'schedule', probe: true, severity: 'p1' }), 'p3')
+  assert.equal(severityFor({ cause: 'schedule', payload: { errorCode: 'PROBE_PING' } }), 'p3')
+  assert.equal(severityFor({ cause: 'schedule', severity: 'p1' }), 'p1', '非探针的显式值仍然优先')
+})

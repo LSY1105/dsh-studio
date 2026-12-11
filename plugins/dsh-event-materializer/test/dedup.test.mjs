@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { sanitizeEnvelope } from '../src/envelope.js'
-import { fingerprintOf, planMerge, windowBucketFor, dayBucket, probeBucket } from '../src/dedup.js'
+import { fingerprintOf, planMerge, windowBucketFor, dayBucket, probeBucket, contentHash } from '../src/dedup.js'
 import { planCard } from '../src/materialize.js'
 import { SAMPLE, scheduleSample } from './fixtures.mjs'
 
@@ -98,4 +98,55 @@ test('单次事件族的主键按 source+cause+repo+sourceRef 归一', () => {
   const a = sanitizeEnvelope(SAMPLE)
   const b = sanitizeEnvelope({ ...SAMPLE, eventId: 'github:owner/repo:issue:42:delivery-2' })
   assert.equal(fingerprintOf(a).dedupKey, fingerprintOf(b).dedupKey, '投递实例 id 不进主键')
+})
+
+// —— 架构评审 MUST-2：主键只有一套口径（对最终信封求值 + 顶层/payload 写法等价）——
+test('MUST-2①：env.dedupKey === contentHash(env)（含顶层 jobId/lastErrorCode 的信封）', () => {
+  const env = sanitizeEnvelope({
+    ...scheduleSample(),
+    payload: { message: 'timeout' },
+    lastErrorCode: 'E_TIMEOUT',
+    jobId: 'nightly'
+  })
+  assert.equal(env.lastErrorCode, 'E_TIMEOUT', '顶层 lastErrorCode 折进信封')
+  assert.equal(env.jobId, 'nightly', '顶层 jobId 折进信封')
+  assert.equal(env.dedupKey, contentHash(env), '主键必须对最终信封求值（扩展字段也参与）')
+})
+
+test('MUST-2②：同一逻辑事件，errorCode 放 payload 还是放顶层 → 同一个主键', () => {
+  const inPayload = sanitizeEnvelope(scheduleSample())
+  const onTop = sanitizeEnvelope({ ...scheduleSample(), payload: { message: 'timeout' }, lastErrorCode: 'E_TIMEOUT' })
+  assert.equal(onTop.lastErrorCode, inPayload.lastErrorCode, '两种写法折出同一个错误码')
+  assert.equal(onTop.dedupKey, inPayload.dedupKey, '两种写法不许被拆成两张卡')
+})
+
+test('MUST-2③：顶层 jobId 与 payload.job → 同一个主键', () => {
+  const inPayload = sanitizeEnvelope(scheduleSample({ payload: { errorCode: 'E_TIMEOUT', job: 'nightly' } }))
+  const onTop = sanitizeEnvelope(scheduleSample({ payload: { errorCode: 'E_TIMEOUT' }, jobId: 'nightly' }))
+  assert.equal(onTop.jobId, 'nightly')
+  assert.equal(onTop.dedupKey, inPayload.dedupKey, '顶层 jobId 与 payload.job 必须同键')
+})
+
+test('MUST-2④：未 sanitize 的原始信封算出的主键与 sanitize 后一致（错误码只在 payload 里也认）', () => {
+  const raw = scheduleSample()
+  const sanitized = sanitizeEnvelope(raw)
+  assert.equal(contentHash(raw), sanitized.dedupKey, '原始信封回落 payload 取值，主键必须一致')
+  assert.equal(fingerprintOf(raw).dedupKey, sanitized.dedupKey, '指纹也必须一致')
+})
+
+// —— 架构评审 MUST-4：既有卡查找认 Studio 卡的真实字段名 eventKey ——
+test('MUST-4：Studio 卡形状（eventKey）喂进 planCard → 必须 merge 且 occurrences 递增', () => {
+  const env = sanitizeEnvelope(scheduleSample())
+  const first = planCard({ env, cards: [] })
+  const studioCard = {
+    cardId: 't-studio',
+    eventKey: first.fingerprint.dedupKey,
+    payloadDigest: first.fingerprint.payloadDigest,
+    windowBucket: first.fingerprint.windowBucket,
+    occurrences: 1
+  }
+  const second = planCard({ env, cards: [studioCard] })
+  assert.equal(second.action, 'merge', 'Studio 卡用 eventKey，查找必须命中（不许静默新建）')
+  assert.equal(second.card.occurrences, 2, '合并后 occurrences 必须累加')
+  assert.equal(second.card.cardId, 't-studio', '必须返回既有卡的 id，消费方才知道更新哪张卡')
 })

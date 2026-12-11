@@ -37,10 +37,13 @@ const plan = planCard({ env, cards: [] })    // 去重后的建卡计划（纯�
 ## 口径（详见 `docs/field-mapping.md`）
 
 - **去重主键＝原型内容哈希**（`core/ids.ts` 的 `key()` 同口径），进 `trigger.id`；时间窗桶不进主键。
+- **主键取值路径唯一**：信封扩展字段合并**之后**才求值，`env.dedupKey === contentHash(env)`；顶层 `lastErrorCode` 与 `payload.errorCode`、顶层 `jobId` 与 `payload.job` 归一到同一个键。
 - **schedule 族**主键含 `errorCode` 与 `jobKey`；换 errorCode 就是另一张卡。
 - **cause → 落列/角色**：schedule→待开发/研发，issue·webhook·chat→待澄清/产品，pr→待评审/研发，comment 不新建卡。
+- **comment 只沿用、不新建**：按 threadKey 找既有卡沿用；**查不到就抛错**，不新建 `column=null` 的孤儿卡。
+- **与 Studio 卡的键对齐**：Studio 卡带的是 `eventKey`，插件侧统一用 `cardKeyOf(card) = card?.eventKey ?? card?.dedupKey ?? null` 取键（找卡、判同卡都走它）。
 - **需求归属三级**：thread 命中 > 信封显式 requirementId > 判不出（不挂需求＋挂 project＋标待归需求，绝不猜）。
-- **severity 缺省 p2**；schedule 失败 p2，探针类 p3。
+- **severity 缺省 p2**；schedule 失败 p2，**探针类恒 p3**（探针自带 severity 也不升级）。
 
 ## 自测
 
@@ -49,7 +52,7 @@ cd plugins/dsh-event-materializer
 npm test          # node --test，4 个测试文件（dedup / envelope / materialize / mapping）
 ```
 
-覆盖：U1 去重只 1 张卡、U2 合并不刷正文、U3 cause→落列/角色、U4 需求归属三级，以及映射表自洽、插件独立性扫描。每条主口径都配一条负控。
+覆盖：U1 去重只 1 张卡、U2 合并不刷正文、U3 cause→落列/角色、U4 需求归属三级、架构评审返工的 MUST-1～MUST-4 ＋ SHOULD-1，以及映射表自洽、插件独立性扫描（当前 39 条）。每条主口径都配一条负控。
 
 ### 负控复核（变异验证）
 
@@ -60,7 +63,7 @@ cd plugins/dsh-event-materializer
 powershell -NoProfile -File test/negative-control.ps1
 ```
 
-四个变异各自破坏一条已拍板的口径（桶混进主键 / 正文永远刷新 / cause 落列写死 / 判不出也猜需求），任何一个不红就说明对应测试没有辨别力。脚本 ASCII-only：Windows PowerShell 5.1 会把无 BOM 的 UTF-8 当 ANSI 读。
+十二个变异各自破坏一条已拍板的口径（桶混进主键 / 正文永远刷新 / cause 落列写死 / 判不出也猜需求 / comment 找错卡 / 去掉 fail closed / 主键求值提前 / 错误码不折进信封 / 找卡不认 eventKey / 判同卡不认 eventKey / 探针不封顶 / 错误码丢掉 payload 回落），任何一个不红就说明对应测试没有辨别力。脚本 ASCII-only：Windows PowerShell 5.1 会把无 BOM 的 UTF-8 当 ANSI 读。
 
 ## 已知遗留
 

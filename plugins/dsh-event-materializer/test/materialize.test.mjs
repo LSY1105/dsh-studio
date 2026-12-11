@@ -124,3 +124,37 @@ test('planCard：同 dedupKey 的第二张信封 → 合并进已有卡（不新
   assert.equal(second.card.occurrences, 2)
   assert.equal(second.merge.contentRefresh, false)
 })
+
+// —— 架构评审 MUST-1：comment 族必须「沿用 thread 所在卡」，不新建孤儿卡 ——
+test('MUST-1①：comment 命中 thread 所在卡 → 不新建卡，返回既有 cardId', () => {
+  const env = sanitizeEnvelope({
+    ...SAMPLE,
+    cause: 'comment',
+    sourceRef: 'https://github.com/owner/repo/issues/42#1'
+  })
+  const existing = {
+    cardId: 't-existing',
+    threadKey: 'github:owner/repo#42',
+    column: 'dev_ready',
+    role: 'dev',
+    requirementId: 'req-1',
+    pointId: 'p1',
+    project: 'superagent',
+    payloadDigest: 'sha1:0000000000000000000000000000000000000000',
+    occurrences: 1
+  }
+  const plan = planCard({ env, cards: [existing] })
+  assert.notEqual(plan.action, 'create', 'comment 不许新建卡')
+  assert.equal(plan.action, 'merge')
+  assert.equal(plan.card.cardId, 't-existing', '必须返回既有 cardId，消费方才知道更新哪张卡')
+  assert.equal(plan.card.column, 'dev_ready', '沿用既有卡的列，不落新列')
+  assert.equal(plan.card.role, 'dev')
+  assert.equal(plan.card.requirementId, 'req-1', '沿用 thread 所在卡的需求归属')
+  assert.equal(plan.card.occurrences, 2)
+  assert.equal(plan.merge.mergeMode, 'thread-reuse')
+})
+
+test('MUST-1②：comment 没命中任何既有卡 → fail closed 抛错（不许 create column=null 的孤儿卡）', () => {
+  const env = sanitizeEnvelope({ ...SAMPLE, cause: 'comment' })
+  assert.throws(() => planCard({ env, cards: [] }), /thread/, '查不到 thread 所在卡必须抛错，不许新建卡')
+})

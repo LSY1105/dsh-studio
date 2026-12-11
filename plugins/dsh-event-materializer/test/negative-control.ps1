@@ -39,6 +39,70 @@ $mutations = @(
     altFrom = "    requirementId: null,`n    pointId: null,"
     altTo   = "    requirementId: 'req-guessed',`n    pointId: null,"
     tests = @('test/materialize.test.mjs')
+  },
+  @{
+    id   = 'M5-MUST1'
+    desc = 'comment reuses a card by dedupKey instead of threadKey (breaks MUST-1: comment must reuse the thread card)'
+    file = 'src/materialize.js'
+    from = 'existing = findThreadCard(env, cards)'
+    to   = 'existing = cards.find((card) => cardKeyOf(card) === fingerprint.dedupKey) ?? null'
+    tests = @('test/materialize.test.mjs')
+  },
+  @{
+    id   = 'M6-MUST1'
+    desc = 'fail-closed guard removed (breaks MUST-1: missing thread card must throw, not create an orphan card)'
+    file = 'src/materialize.js'
+    from = '    if (!existing) {'
+    to   = '    if (false) {'
+    tests = @('test/materialize.test.mjs')
+  },
+  @{
+    id   = 'M7-MUST2'
+    desc = 'primary key computed on the pre-merge base envelope (breaks MUST-2: env.dedupKey must equal contentHash(env))'
+    file = 'src/envelope.js'
+    from = 'envelope.dedupKey = contentHash(envelope)'
+    to   = 'envelope.dedupKey = contentHash(base)'
+    tests = @('test/dedup.test.mjs', 'test/envelope.test.mjs')
+  },
+  @{
+    id   = 'M8-MUST3'
+    desc = 'top-level lastErrorCode dropped instead of folded in (breaks MUST-3: one single error-code path)'
+    file = 'src/envelope.js'
+    from = "const lastErrorCode = firstString(raw.lastErrorCode, raw.payload?.errorCode, raw.payload?.code) ?? ''"
+    to   = "const lastErrorCode = firstString(raw.payload?.errorCode, raw.payload?.code) ?? ''"
+    tests = @('test/envelope.test.mjs', 'test/dedup.test.mjs')
+  },
+  @{
+    id   = 'M9-MUST4'
+    desc = 'planCard looks up the existing card by card.dedupKey only (breaks MUST-4: studio cards carry eventKey)'
+    file = 'src/materialize.js'
+    from = 'existing = cards.find((card) => cardKeyOf(card) === fingerprint.dedupKey) ?? null'
+    to   = 'existing = cards.find((card) => card.dedupKey === fingerprint.dedupKey) ?? null'
+    tests = @('test/dedup.test.mjs', 'test/materialize.test.mjs')
+  },
+  @{
+    id   = 'M10-MUST4'
+    desc = 'planMerge compares card.dedupKey (breaks MUST-4: merge must accept a studio card carrying eventKey)'
+    file = 'src/dedup.js'
+    from = 'if (cardKeyOf(card) !== fingerprint.dedupKey) {'
+    to   = 'if (card.dedupKey !== fingerprint.dedupKey) {'
+    tests = @('test/dedup.test.mjs')
+  },
+  @{
+    id   = 'M11-SHOULD1'
+    desc = 'probe severity not capped (breaks SHOULD-1: probe events must stay p3)'
+    file = 'src/envelope.js'
+    from = "if (isProbeEvent(env)) return 'p3'"
+    to   = "if (isProbeEvent(env)) return env?.severity ?? 'p3'"
+    tests = @('test/envelope.test.mjs')
+  },
+  @{
+    id   = 'M12-MUST2'
+    desc = 'error code loses its payload fallback (breaks MUST-2: one single key path for raw envelopes)'
+    file = 'src/dedup.js'
+    from = 'const value = env?.lastErrorCode ?? env?.payload?.errorCode ?? env?.payload?.code'
+    to   = 'const value = env?.lastErrorCode'
+    tests = @('test/dedup.test.mjs')
   }
 )
 
@@ -83,5 +147,5 @@ $baseFail = ([regex]::Match($out, '(?m)^# fail (\d+)\s*$')).Groups[1].Value
 if ($baseCode -ne 0 -or [int]$baseFail -ne 0) { $failedMutations += 1 }
 
 if ($failedMutations -gt 0) { "RESULT FAIL ($failedMutations)"; exit 1 }
-"RESULT PASS (4 mutations red, baseline green)"
+"RESULT PASS (12 mutations red, baseline green)"
 exit 0

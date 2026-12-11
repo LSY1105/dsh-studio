@@ -51,10 +51,14 @@ export function sanitizeEnvelope(input) {
   const threadKey = typeof raw.threadKey === 'string' && raw.threadKey ? raw.threadKey : null
   const threadKeys = Array.isArray(raw.threadKeys) ? stringList(raw.threadKeys) : threadKey ? [threadKey] : []
 
-  return {
+  // —— 信封的规范化扩展字段：先把「顶层写法」与「payload 写法」折成唯一取值 ——
+  // lastErrorCode / jobId 是主键的输入，必须在这里定死唯一路径（评审 MUST-2 / MUST-3）。
+  const lastErrorCode = firstString(raw.lastErrorCode, raw.payload?.errorCode, raw.payload?.code) ?? ''
+  const jobId = firstString(raw.jobId, raw.payload?.job, raw.payload?.jobId)
+
+  const envelope = {
     ...base,
     payloadDigest: typeof raw.payloadDigest === 'string' && raw.payloadDigest ? raw.payloadDigest : payloadDigestOf({ payload }),
-    dedupKey: typeof raw.dedupKey === 'string' && raw.dedupKey ? raw.dedupKey : contentHash(base),
     threadKey,
     threadKeys,
     severity: raw.severity == null ? null : oneOf(raw.severity, SEVERITIES, 'severity'),
@@ -66,14 +70,25 @@ export function sanitizeEnvelope(input) {
     human: typeof raw.human === 'boolean' ? raw.human : null,
     replyAddress: raw.replyAddress && typeof raw.replyAddress === 'object' ? raw.replyAddress : null,
     probe: raw.probe === true,
-    jobId: typeof raw.jobId === 'string' && raw.jobId ? raw.jobId : null
+    lastErrorCode,
+    jobId
   }
+  // 主键必须对**最终信封**求值（扩展字段里的 lastErrorCode / jobId 也参与），
+  // 这样 env.dedupKey === contentHash(env) 恒成立（评审 MUST-2 的不变式）。
+  envelope.dedupKey = contentHash(envelope)
+  return envelope
 }
 
-/** 严重级缺省推导（P-3）：显式值优先；schedule 失败 p2；探针类 p3；其余 p2。 */
+/**
+ * 严重级缺省推导（P-3）：显式值优先；schedule 失败 p2；探针类 p3；其余 p2。
+ * SHOULD-1（架构评审）：**探针类封顶 p3** —— 探针/心跳不该把自己叫成事故，
+ * 无人值守场景里 p0/p1 会直接触发值班；显式想抬到 p0/p1 得另走产品拍板的口径，
+ * C1 不提供「理由」通道，这里一律按 p3 处理（映射表 §4 口径回写）。
+ */
 export function severityFor(env) {
+  if (isProbeEvent(env)) return 'p3'
   if (env?.severity && SEVERITIES.includes(env.severity)) return env.severity
-  if (env?.cause === 'schedule') return isProbeEvent(env) ? 'p3' : 'p2'
+  if (env?.cause === 'schedule') return 'p2'
   return 'p2'
 }
 
@@ -121,6 +136,14 @@ export function buildTrigger(env) {
     probe: isProbeEvent(env)
   }
   return { trigger, ext }
+}
+
+/** 取第一个非空字符串；全都不是合法字符串时返回 undefined。 */
+function firstString(...values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value) return value
+  }
+  return undefined
 }
 
 function oneOf(value, allowed, name) {

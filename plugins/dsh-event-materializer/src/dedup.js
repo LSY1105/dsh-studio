@@ -11,21 +11,38 @@ export function isProbeEvent(env) {
   if (env?.probe === true) return true
   if (env?.payload?.probe === true) return true
   if (env?.payload?.kind === 'probe') return true
-  const code = errorCodeOf(env)
+  // 探测判定允许直接看 payload：它只影响 severity 与时间窗桶，**不进主键**；
+  // 主键里的错误码只认信封的规范化字段（见 errorCodeOf）。
+  const code = env?.lastErrorCode ?? env?.payload?.errorCode ?? env?.payload?.code ?? ''
   return typeof code === 'string' && code.startsWith('PROBE_')
 }
 
-/** 错误码：显式 lastErrorCode 优先，其次从 payload 里取。 */
+/**
+ * 错误码：**唯一取值路径**是信封的规范化字段 `lastErrorCode`。
+ * sanitizeEnvelope 已把顶层 lastErrorCode 与 payload.errorCode / payload.code 折进这个字段，
+ * 所以「顶层写法」与「payload 写法」在主键里完全等价（不再存在两套口径）。
+ * 回落分支只服务「未 sanitize 的原始信封」：两条路径给出**同一个值**，主键仍只有一条。
+ */
 export function errorCodeOf(env) {
-  const fromPayload = env?.payload?.errorCode ?? env?.payload?.code
-  const value = env?.lastErrorCode ?? fromPayload ?? ''
-  return typeof value === 'string' ? value : String(value)
+  const value = env?.lastErrorCode ?? env?.payload?.errorCode ?? env?.payload?.code
+  return typeof value === 'string' ? value : ''
 }
 
-/** 稳定作业标识（不是运行实例 id）：把不同定时作业区分开，避免互相吞并。 */
+/**
+ * 稳定作业标识（不是运行实例 id）：把不同定时作业区分开，避免互相吞并。
+ * 同样只认信封的规范化字段 `jobId`（顶层 jobId 与 payload.job / payload.jobId 已折进来）。
+ */
 export function jobKeyOf(env) {
-  const value = env?.jobId ?? env?.payload?.job ?? env?.payload?.jobId ?? ''
-  return typeof value === 'string' ? value : String(value)
+  const value = env?.jobId ?? env?.payload?.job ?? env?.payload?.jobId
+  return typeof value === 'string' ? value : ''
+}
+
+/**
+ * 既有卡的幂等键字段名：**Studio 卡上叫 eventKey，插件内部叫 dedupKey**（v2 §4.2 / 定稿稿 :176）。
+ * 查找既有卡时两个名字都认，否则 C2 用 Studio 形状建卡、C1 用插件字段名找卡就永远 miss。
+ */
+export function cardKeyOf(card) {
+  return card?.eventKey ?? card?.dedupKey ?? null
 }
 
 /**
@@ -94,7 +111,7 @@ export function planMerge(fingerprint, card) {
   if (!card) {
     return { action: 'create', occurrences: 1, contentRefresh: false, windowChanged: false, mergeMode: 'first', reason: 'no-card' }
   }
-  if (card.dedupKey !== fingerprint.dedupKey) {
+  if (cardKeyOf(card) !== fingerprint.dedupKey) {
     return { action: 'create', occurrences: 1, contentRefresh: false, windowChanged: false, mergeMode: 'first', reason: 'key-mismatch' }
   }
   const contentRefresh = card.payloadDigest !== fingerprint.payloadDigest
