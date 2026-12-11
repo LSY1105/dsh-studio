@@ -41,6 +41,7 @@ import { automationRate } from './src/host/intervention.js'
 import { dispatchWeekly, gateFirstPass, requirementDelivery } from './src/host/delivery.js'
 import { coverageStrength } from './src/host/case-strength.js'
 import { createIdempotencyGate, findIdempotent, normalizeIdempotencyKey, rememberIdempotent, IDEMPOTENCY_SIDE_KEY } from './src/host/idempotency.js'
+import { findTaskByEventKey, sanitizeEventKey } from './src/host/event-key.js'
 
 /* 同一个 Idempotency-Key 的并发闸：执行前先占住，后来的挡回（issue #18）。 */
 const IDEMPOTENCY_GATE = createIdempotencyGate()
@@ -1265,7 +1266,7 @@ async function createTask(store, input) {
        其它类型照旧用 DEV-001 / TEST-001 / BUG-001 各自递增。 */
     code: nextCodeForTask(store.snapshot().tasks, { requirementId, requirementCode, type }),
     requirementId,
-    pointId: patch.pointId ?? '',
+    pointId: patch.pointId ?? '', eventKey: sanitizeEventKey(input.eventKey), // 事件幂等键：同一个键再次建卡返回既有卡，不新建
     ...(patch.dependsOn !== undefined ? { dependsOn: patch.dependsOn } : {}), ...(patch.order !== undefined ? { order: patch.order } : {}),
     releaseId: patch.releaseId ?? '',
     reqBaseline: baseline === null ? null : { version: baseline.version, at: baseline.at, title: baseline.title },
@@ -1296,8 +1297,7 @@ async function createTask(store, input) {
     owner: patch.owner ?? '',
     blockedReason: patch.blockedReason ?? '',
     /** AI 派单连续失败次数与下次允许重试的时间（退避窗口）。 */
-    agentFailures: 0,
-    retryAt: 0,
+    agentFailures: 0, retryAt: 0,
     artifacts: patch.artifacts ?? [],
     checklist: seeded,
     cases: patch.cases ?? [],
@@ -1307,8 +1307,7 @@ async function createTask(store, input) {
     /** 缺陷去重：这张卡看起来和哪张缺陷是同一件事（人再判断要不要合并）。 */
     duplicateOf: '',
     tags: patch.tags ?? [],
-    createdAt: now,
-    updatedAt: now,
+    createdAt: now, updatedAt: now,
     comments: [],
     history: [{ at: now, by: 'agent', status: task_status_of(patch) }],
   }
@@ -1338,15 +1337,16 @@ async function createTask(store, input) {
         guard += 1
       }
     }
-    state.tasks.unshift(task)
+    // 同一个 eventKey 已经建过卡：这一轮不新建（幂等），下面把既有那张返回给调用方。
+    if (findTaskByEventKey(state.tasks, task.eventKey) === null) state.tasks.unshift(task)
   })
-  if (task.duplicateOf !== '') {
+  if (task.duplicateOf !== '' && store.snapshot().tasks.some(entry => entry.id === task.id)) {
     const twin = store.snapshot().tasks.find(entry => entry.id === task.duplicateOf)
     if (twin !== undefined) {
       await commentTask(store, twin.id, `又收到一张疑似重复的缺陷：${task.code === '' ? task.id : task.code}「${task.title}」。如果是同一件事，在缺陷上标一下重复并关掉一张。`, '系统', 'agent')
     }
   }
-  return task
+  return findTaskByEventKey(store.snapshot().tasks, task.eventKey) ?? task // 同键重复建卡 ⇒ 返回既有那张；没带键的旧路径照旧返回新建的这张
 }
 
 /** 标题归一后比较：把 emoji、标点、空格都去掉，再看有没有同名在办缺陷。 */
