@@ -154,12 +154,13 @@ studio_task_check          { id, itemId, note }         // 清单逐项勾，附
 - **没登记也不会空着**：卡进「待评审」时，研发若没调 `studio_task_coding`，平台会从 worktree 的 `git log` / `git diff --numstat` 补一条执行记录（`agent = git 自动采集（研发没登记执行记录）`）并留一条评论；研发自报的字段一个都不覆盖，只补空着的部分。
 - **评审意见进讨论区**：`studio_task_coding action=review`（agent 走工具）与面板上的「评审通过 / 要求修改」两条路都会**自动补一条评论**（`代码评审 · 通过（评审人）` + 意见正文），所以讨论区里一定看得到架构的意见；不再只躺在 `coding.review.note` 里。意见里 @ 开发工程师 仍会照常派单。每条评论右上角有「编辑 / 删除」：编辑就地改成 textarea 保存，删除先确认；改删都留历史。
 
-### 5.4 工具清单（55 个，按用途分组）
+### 5.4 工具清单（56 个，按用途分组）
 
 | 组 | 工具 |
 | --- | --- |
 | 看板/卡 | `studio_task_list` `studio_task_get` `studio_task_create` `studio_task_update` `studio_task_block` `studio_task_unblock` `studio_task_comment` `studio_task_check` `studio_task_mention`（按名字/id 把卡当场派给专家/团/角色位，带开场白——不用写评论碰运气） |
 | 会话（无卡） | `studio_session_start`（选专家或专家团，说一句想聊什么就开聊：不建卡、不派单、不写看板评论，transcript 是普通会话） |
+| 线程（卡 ↔ 会话） | `studio_thread`（把一张卡绑到一个活着的会话上；`action=bind/release/deliver/resolve/spill/recall`：绑定要过准入——卡不在终态、派单已推进、会话活着、不与现有绑定冲突；投递按 `dedupKey` 幂等，投不进去就回 ROUTER 并记原因 R1–R8；`resolve` 展开 msg#/spill# 编号链，`spill` 把摘要写成溢出文件，`recall` 从会话 transcript 回读某条消息全文） |
 | 需求 | `studio_requirement_list` `studio_requirement_get` `studio_requirement_save` `studio_requirement_review` `studio_requirement_split` `studio_requirement_signoff` `studio_requirement_folder` `studio_requirement_questions` `studio_requirement_comment` `studio_requirement_doc` `studio_requirement_requester` `studio_requirement_assist`（需求对话澄清，和模型聊；只读，与面板的「需求对话澄清」同一份实现） |
 | 设计/交付物 | `studio_task_design` `studio_task_artifact` |
 | 执行/评审 | `studio_task_coding` `studio_task_quality` `studio_merge_gate` |

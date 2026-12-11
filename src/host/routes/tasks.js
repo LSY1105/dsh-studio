@@ -33,6 +33,7 @@ import {
   text } from '../domain.js'
 import { runSuite } from '../executor.js'
 import { caseNeedsRerun, requirementDocUpdatedAt } from '../impact.js'
+import { bindThread, deliverToThread, releaseThread, resolveThreadIds, recallThread, spillThread } from '../thread-delivery.js'
 
 /** 请求落在哪个地址上（用于"没配测试环境时回退到宿主自身"）。 */
 function originOf(req) {
@@ -510,6 +511,75 @@ export async function handleTaskRoute({ method, route, req, res, store, url }) {
     })
     return true
   }
+  /* ---- 线程绑定：卡 ↔ 会话 ---- */
+  if (method === 'POST' && route === '/task/thread/bind') {
+    const body = await host.readJsonBody(req)
+    rejectUnknownFields('/task/thread/bind', body)
+    const dispatcher = host.getDispatcher()
+    if (dispatcher === undefined) throw new Error('dispatcher not available yet')
+    const out = await bindThread({
+      store,
+      dispatcher,
+      taskId: String(body.id ?? ''),
+      sessionId: String(body.sessionId ?? ''),
+      bindingKind: String(body.bindingKind ?? 'worker'),
+      replace: body.replace === true,
+      by: String(body.by ?? '平台'),
+      role: String(body.role ?? ''),
+      routerSessionId: String(body.routerSessionId ?? ''),
+    })
+    host.sendJson(res, 200, { ok: true, ...out, state: host.publicState(store) })
+    return true
+  }
+  if (method === 'POST' && route === '/task/thread/release') {
+    const body = await host.readJsonBody(req)
+    rejectUnknownFields('/task/thread/release', body)
+    const out = await releaseThread({ store, taskId: String(body.id ?? ''), by: String(body.by ?? '平台') })
+    host.sendJson(res, 200, { ok: true, ...out, state: host.publicState(store) })
+    return true
+  }
+  if (method === 'POST' && route === '/task/thread/deliver') {
+    const body = await host.readJsonBody(req)
+    rejectUnknownFields('/task/thread/deliver', body)
+    const dispatcher = host.getDispatcher()
+    if (dispatcher === undefined) throw new Error('dispatcher not available yet')
+    const out = await deliverToThread({
+      store,
+      dispatcher,
+      taskId: String(body.id ?? ''),
+      body: String(body.body ?? ''),
+      dedupKey: String(body.dedupKey ?? ''),
+      requiredRole: String(body.requiredRole ?? ''),
+    })
+    host.sendJson(res, 200, { ok: true, ...out, state: host.publicState(store) })
+    return true
+  }
+  if (method === 'POST' && route === '/task/thread/resolve') {
+    const body = await host.readJsonBody(req)
+    rejectUnknownFields('/task/thread/resolve', body)
+    const id = String(body.id ?? '')
+    const task = store.snapshot().tasks.find(item => item.id === id)
+    if (task === undefined) throw new Error(`no task ${id}`)
+    const action = String(body.action ?? 'resolve')
+    if (action === 'spill') {
+      const out = await spillThread({
+        store,
+        taskId: id,
+        ids: Array.isArray(body.ids) ? body.ids.map(String) : [],
+        budget: Number.isInteger(body.budget) ? body.budget : 4000,
+      })
+      host.sendJson(res, 200, { ok: true, ...out, state: host.publicState(store) })
+      return true
+    }
+    if (action === 'recall') {
+      const out = await recallThread({ store, taskId: id, anchorId: String(body.anchorId ?? '') })
+      host.sendJson(res, out.ok === true ? 200 : 400, { ...out, state: host.publicState(store) })
+      return true
+    }
+    const out = resolveThreadIds(task, Array.isArray(body.ids) ? body.ids.map(String) : [])
+    host.sendJson(res, 200, { ok: true, ...out, state: host.publicState(store) })
+    return true
+  }
   if (method === 'POST' && route === '/task/parts') {
     // 用例与清单正文不随 /state 下发，抽屉打开时按卡取一次；纯读。
     const body = await host.readJsonBody(req)
@@ -544,6 +614,8 @@ export async function handleTaskRoute({ method, route, req, res, store, url }) {
       })),
       testPlan: task.testPlan ?? null,
       plan: testPlanSummary(task.cases ?? [], task.testPlan),
+      /* 线程绑定也要读得到：绑定/投递记录/编号索引都在卡上，不随 /state 下发。 */
+      thread: task.thread ?? null,
     })
     return true
   }
