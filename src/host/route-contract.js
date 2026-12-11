@@ -45,6 +45,11 @@ declareRoute('/agents/run', ['id', 'expert', 'instruction'])
 declareRoute('/agents/chat', ['expert', 'team', 'member', 'topic', 'instruction', 'workdir'])
 declareRoute('/agents/stop', ['id', 'expert', 'sessionId', 'by'])
 declareRoute('/mention', ['taskId', 'kind', 'id', 'instruction'])
+/* 线程绑定（卡 ↔ 会话）：字段少、形状明确。 */
+declareRoute('/task/thread/bind', ['id', 'sessionId', 'bindingKind', 'replace', 'by', 'role', 'routerSessionId'])
+declareRoute('/task/thread/release', ['id', 'by'])
+declareRoute('/task/thread/deliver', ['id', 'body', 'dedupKey', 'requiredRole'])
+declareRoute('/task/thread/resolve', ['id', 'action', 'ids', 'anchorId', 'budget'])
 
 /** 诊断用：当前登记了哪些路由。 */
 export function declaredRoutes() {
