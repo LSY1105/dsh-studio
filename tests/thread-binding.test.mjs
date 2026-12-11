@@ -154,8 +154,58 @@ test('绑定形状：脏数据也归一（订阅者有界、计数不为负）',
   })
   assert.equal(binding.subscribers.length, 10)
   assert.equal(binding.fallback.fallbackCount, 0)
-  assert.equal(binding.state, 'active')
+  /* F3：状态缺失/非法一律落 'stale'（稿 §3），不再默认 'active'。 */
+  assert.equal(binding.state, 'stale')
   assert.equal(binding.threadKey, 't-1')
+})
+
+test('F3：非法 state 落 stale，不落 active（不拿不明状态去直投）', () => {
+  const binding = sanitizeThreadBinding({ sessionId: 'sess-1', state: 'bogus-state' })
+  assert.equal(binding.state, 'stale')
+  /* 负控：合法 state 不受影响。 */
+  assert.equal(sanitizeThreadBinding({ sessionId: 'sess-1', state: 'active' }).state, 'active')
+  assert.equal(sanitizeThreadBinding({ sessionId: 'sess-1', state: 'released' }).state, 'released')
+})
+
+test('F3：bindingKind 口径统一为 worker|router|human（稿 §3）', () => {
+  assert.equal(sanitizeThreadBinding({ sessionId: 'sess-1' }).bindingKind, 'worker')
+  assert.equal(sanitizeThreadBinding({ sessionId: 'sess-1', bindingKind: 'router' }).bindingKind, 'router')
+  assert.equal(sanitizeThreadBinding({ sessionId: 'sess-1', bindingKind: 'human' }).bindingKind, 'human')
+  /* 旧枚举（dispatch|chat|manual）不再被接受 ⇒ 落默认 worker。 */
+  assert.equal(sanitizeThreadBinding({ sessionId: 'sess-1', bindingKind: 'dispatch' }).bindingKind, 'worker')
+  assert.equal(sanitizeThreadBinding({ sessionId: 'sess-1', bindingKind: 'manual' }).bindingKind, 'worker')
+  assert.equal(sanitizeThreadBinding({ sessionId: 'sess-1', bindingKind: 'chat' }).bindingKind, 'worker')
+})
+
+test('F9：多于 1 个 active 订阅者 ⇒ 显式回 ROUTER，不静默取第一个', () => {
+  const binding = sanitizeThreadBinding({
+    sessionId: 'sess-1',
+    state: 'active',
+    subscribers: [
+      { sessionId: 'sess-1', role: '研发', state: 'active' },
+      { sessionId: 'sess-2', role: '研发', state: 'active' },
+    ],
+  })
+  const decision = decideDelivery({ binding, threadKey: 'DEV-001', live: alwaysLive })
+  assert.equal(decision.path, 'router')
+  assert.equal(decision.reason, 'R2')
+  assert.equal(decision.detail, 'multiple active subscribers')
+  assert.notEqual(decision.target, 'sess-1')
+})
+
+test('F9：已有活跃订阅者又没显式 replace ⇒ 显式拒绝换绑', () => {
+  const binding = sanitizeThreadBinding({
+    sessionId: 'sess-1',
+    state: 'active',
+    subscribers: [{ sessionId: 'sess-1', role: '研发', state: 'active' }],
+  })
+  const decision = bindDecision({
+    task: task({ thread: { threadKey: 'DEV-001', binding } }),
+    sessionId: 'sess-2',
+    live: alwaysLive,
+  })
+  assert.equal(decision.ok, false)
+  assert.equal(decision.reason, 'binding conflict')
 })
 
 test('解绑 / 失败：状态迁移后不再有活着的订阅者', () => {

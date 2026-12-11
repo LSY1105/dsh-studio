@@ -46,7 +46,7 @@ export function threadToolSpec({ host, store }) {
           dispatcher,
           taskId,
           sessionId: String(args.sessionId ?? ''),
-          bindingKind: 'manual',
+          bindingKind: 'human',
           replace: args.replace === true,
           by,
           role: String(args.role ?? ''),
@@ -68,8 +68,14 @@ export function threadToolSpec({ host, store }) {
           requiredRole: String(args.requiredRole ?? ''),
         })
         if (out.path === 'duplicate') return `重复投递已幂等挡掉（${out.reason}），没有再发`
-        if (out.path === 'direct') return `已投进会话 ${out.target}（编号 ${out.noteId}）`
-        return `没能直投，已回落到 ${out.target}（${out.reason}，连续失败 ${out.fallbackCount} 次）`
+        if (out.path === 'direct') {
+          if (out.deliveryState === 'uncertain') {
+            return `消息框架已进会话 ${out.target} 但正文没发出去（${out.detail ?? 'followup failed'}）：`
+              + '按「不双派」口径**没有**再投回落会话，请人工确认该会话是否已收到'
+          }
+          return `已投进会话 ${out.target}（编号 ${out.noteId}，送达状态 ${out.deliveryState ?? 'sent'}）`
+        }
+        return `没能直投，已回落到 ${out.target}（${out.reason}，连续失败 ${out.fallbackCount} 次，送达状态 ${out.deliveryState ?? 'failed'}）`
       }
       const task = store.snapshot().tasks.find(item => item.id === taskId)
       if (task === undefined) throw new Error(`no task ${taskId}`)

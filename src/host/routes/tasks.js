@@ -522,7 +522,7 @@ export async function handleTaskRoute({ method, route, req, res, store, url }) {
       dispatcher,
       taskId: String(body.id ?? ''),
       sessionId: String(body.sessionId ?? ''),
-      bindingKind: String(body.bindingKind ?? 'dispatch'),
+      bindingKind: String(body.bindingKind ?? 'worker'),
       replace: body.replace === true,
       by: String(body.by ?? '平台'),
       role: String(body.role ?? ''),

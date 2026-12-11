@@ -13,6 +13,8 @@
 //   · 直投成功 ⇒ 回落计数归零。
 
 export const MAX_SUBSCRIBERS = 10
+/** v1 只允许 1 个 active 订阅者（稿 §11 未决①）：多订阅者**显式拒绝**，不静默取第一个。 */
+export const MAX_ACTIVE_SUBSCRIBERS = 1
 export const MAX_NOTES = 200
 export const MAX_SPILLS = 50
 export const MAX_DELIVERIES = 50
@@ -20,7 +22,8 @@ export const FALLBACK_LIMIT = 3
 export const MAX_SUMMARY = 120
 
 const BINDING_STATES = ['active', 'released', 'failed', 'stale']
-const BINDING_KINDS = ['dispatch', 'chat', 'manual']
+/* 稿 §3 的三类：worker（被派单干活的会话）/ router（回落会话）/ human（人手动绑的会话）。 */
+const BINDING_KINDS = ['worker', 'router', 'human']
 const SUBSCRIBER_STATES = ['active', 'stale', 'released']
 
 function text(value, max) {
@@ -55,8 +58,10 @@ export function sanitizeThreadBinding(raw, ctx = {}) {
   const cardCode = text(source.cardCode, 64) || text(ctx.cardCode, 64)
   const threadKey = text(source.threadKey, 96) || text(ctx.threadKey, 96) || cardCode || cardId
   const kind = BINDING_KINDS.includes(source.bindingKind) ? source.bindingKind
-    : BINDING_KINDS.includes(ctx.bindingKind) ? ctx.bindingKind : 'dispatch'
-  const state = BINDING_STATES.includes(source.state) ? source.state : 'active'
+    : BINDING_KINDS.includes(ctx.bindingKind) ? ctx.bindingKind : 'worker'
+  /* 状态非法/缺失 ⇒ 保守落 'stale'（稿 §3）：拿不明状态去直投是危险的，
+     stale 会走回落（R3），不会把消息投给一个不知道还活不活着的会话。 */
+  const state = BINDING_STATES.includes(source.state) ? source.state : 'stale'
   const subscribers = (Array.isArray(source.subscribers) ? source.subscribers : [])
     .slice(0, MAX_SUBSCRIBERS)
     .map(item => sanitizeSubscriber(item, nonNegInt(ctx.now, 0)))
@@ -93,7 +98,7 @@ export function bindDecision({
   by = '',
   role = '',
   routerSessionId = '',
-  bindingKind = 'dispatch',
+  bindingKind = 'worker',
 } = {}) {
   if (task === undefined || task === null || typeof task !== 'object') {
     return { ok: false, reason: 'no task' }
@@ -114,7 +119,8 @@ export function bindDecision({
     now,
   })
   /* 幂等层：同一张卡 + 同一个会话已经绑着 ⇒ 原样返回，不重写 boundAt/boundBy。 */
-  if (existing.state === 'active' && existing.sessionId === target) {
+  const activeSubscribers = existing.subscribers.filter(item => item.state === 'active')
+  if (existing.state === 'active' && existing.sessionId === target && activeSubscribers.length <= MAX_ACTIVE_SUBSCRIBERS) {
     return { ok: true, idempotent: true, binding: existing, reason: 'idempotent' }
   }
   if (String(dispatch.state ?? '') !== 'done' || dispatch.advanced !== true) {
@@ -133,6 +139,16 @@ export function bindDecision({
   }
   if (existing.state === 'active' && existing.sessionId !== '' && replace !== true) {
     return { ok: false, reason: 'binding conflict', binding: existing }
+  }
+  /* v1 只允许 1 个 active 订阅者：已有活跃订阅者又没让换绑 ⇒ 显式拒绝，
+     不静默把新的塞进 subscribers 里。 */
+  if (activeSubscribers.length >= MAX_ACTIVE_SUBSCRIBERS && replace !== true) {
+    return {
+      ok: false,
+      reason: 'too many subscribers',
+      detail: `v1 只允许 ${MAX_ACTIVE_SUBSCRIBERS} 个 active 订阅者；要换绑请显式 replace`,
+      binding: existing,
+    }
   }
   const binding = sanitizeThreadBinding({
     cardId: text(task.id, 64),
@@ -219,6 +235,17 @@ export function decideDelivery({
   const subscriber = bound.subscribers.find(item => item.state === 'active')
   if (subscriber === undefined) {
     return { path: 'router', reason: 'R2', target: 'ROUTER', countsAsFailure: false }
+  }
+  /* v1 只允许 1 个 active 订阅者：多于一个 ⇒ 显式回 ROUTER 并说明，
+     **不静默取第一个**（否则同一条消息会投给谁取决于数组顺序）。 */
+  if (bound.subscribers.filter(item => item.state === 'active').length > MAX_ACTIVE_SUBSCRIBERS) {
+    return {
+      path: 'router',
+      reason: 'R2',
+      detail: 'multiple active subscribers',
+      target: 'ROUTER',
+      countsAsFailure: false,
+    }
   }
   if (requiredRole !== '' && subscriber.role !== requiredRole) {
     return { path: 'router', reason: 'R7', target: 'ROUTER', countsAsFailure: false }
