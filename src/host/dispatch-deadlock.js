@@ -37,7 +37,19 @@ export const DISPATCH_LEDGER_KEYS = ['runs', 'totals', 'summary', 'deadlock']
  *  以前 abortTask 直接 markDispatch 整条替换（印记里没有 runs/summary），
  *  一次「停止」就把这张卡攒下的结算抹光 —— 看板矩阵空了，看起来像「从没跑过」。
  *  账本字段清单见 DISPATCH_LEDGER_KEYS；markDispatch 自己也有一层兜底
- *  （印记没带账本时从旧印记继承），所以以后新加的调用点忘了 carry 也不会再丢历史。 */
+ *  （印记没带账本时从旧印记继承），所以以后新加的调用点忘了 carry 也不会再丢历史。
+ *
+ *  ⚠ 两层优先级（架构师评审 F5，写在这里免得后来人把两条规则搞反）：
+ *
+ *    carryRuns    —— **prior 覆盖 imprint**：账本永远以库里的（prior）为准。
+ *                    所以**调用点若自带账本（imprint 里已经带 runs/totals/summary），
+ *                    会被 prior 顶掉**；想让自带账本生效就别用 carryRuns。
+ *    markDispatch —— **印记自带则以印记为准**：只有印记没带账本时，才从旧印记继承
+ *                    （这一层是兜底，不是「prior 覆盖」）。
+ *
+ *  另：prior 必须是**当下**的账本。闭包外先读快照再写回去，中间有缝（TOCTOU）：
+ *  结算正好落在「读快照」与「闭包执行」之间时，写回去的就是旧账。
+ *  要保留账本又不想踩这条缝，用 markDispatchCarrying（prior 在闭包里现读）。 */
 export function carryRuns(imprint, prior) {
   const runs = Array.isArray(prior?.runs) ? prior.runs : []
   const kept = { ...imprint }
@@ -74,6 +86,32 @@ export async function markDispatch(store, id, dispatch) {
       if (next[key] === undefined && prior[key] !== undefined) next[key] = prior[key]
     }
     task.dispatch = next
+  })
+}
+
+/**
+ * 写印记，并**在 mutate 闭包里现读现带账本**（架构师评审 F4）。
+ *
+ *  为什么不能在外面 carry：以前的写法是「闭包外 `store.snapshot()` 读一次 prior →
+ *  carryRuns(imprint, prior) 算好 → markDispatch 整条写回去」。快照读与闭包真正执行
+ *  之间有缝（TOCTOU）：结算（recordSettlementFor）正好落在这条缝里时，
+ *  abort 写回去的就是**旧账**，刚结算的那一轮被顶掉 —— 账本退后一轮（不是抹光，
+ *  抹光是 F1 已经修掉的那个）。表现：看板矩阵的轮次比实际少一轮、
+ *  累计 token 忽高忽低，像「这轮白跑了」。
+ *
+ *  这里把 prior 读进闭包：谁后写谁读到的是**最新**账本，账本只增不减。
+ *
+ *  与 markDispatch 的区别（优先级相反，见 carryRuns 的注释）：
+ *   markDispatch        印记自带账本 → 以印记为准；没带才从旧印记继承。
+ *   markDispatchCarrying 账本永远以库里的（闭包内现读）为准，印记自带的会被顶掉。
+ *  所以：**要保留账本**用本函数，**要重置账本**用 markDispatch 并显式带上账本。
+ */
+export async function markDispatchCarrying(store, id, imprint) {
+  await store.mutate(state => {
+    const task = state.tasks.find(entry => entry.id === id)
+    if (task === undefined) return
+    const prior = task.dispatch !== null && typeof task.dispatch === 'object' ? task.dispatch : {}
+    task.dispatch = carryRuns(imprint, prior)
   })
 }
 

@@ -19,7 +19,7 @@ import {
   totalsFromRuns,
   totalsFromSummary,
 } from '../src/host/dispatch-observability.js'
-import { carryRuns } from '../src/host/dispatch-deadlock.js'
+import { carryRuns, markDispatchCarrying } from '../src/host/dispatch-deadlock.js'
 import { markDispatch } from '../src/host/dispatcher.js'
 
 /** 一个最小可用的假 store：只实现 dispatcher 用到的 mutate / snapshot。 */
@@ -186,4 +186,39 @@ test('F2b：明细反推的账本只覆盖窗口内的量（老卡迁移的保�
   assert.equal(totals.rounds, 2)
   assert.equal(totals.toolCalls, 2)
   assert.equal(totals.tokens.total, 30)
+})
+
+// F5（架构师评审）：两层优先级必须钉死，写在 dispatch-deadlock.js 的注释里，
+// 这里用断言守住 —— 后来人把两条规则搞反，测试要立刻红。
+test('F5：carryRuns 以 prior 为准（调用点自带账本会被顶掉）', () => {
+  const ledger = ledgerFixture()
+  const stale = { runs: [], totals: emptyTotals(), summary: null }
+  const kept = carryRuns({ state: 'stopped', at: 123, ...stale }, ledger)
+  assert.deepEqual(kept.runs, ledger.runs, '库里的当下账本优先')
+  assert.deepEqual(kept.totals, ledger.totals)
+  assert.deepEqual(kept.summary, ledger.summary)
+  assert.equal(kept.state, 'stopped', '非账本字段照常从印记走')
+})
+
+test('F5：markDispatchCarrying 闭包内现读当下账本（自带账本被顶掉）', async () => {
+  const ledger = ledgerFixture()
+  const task = { id: 't-1', dispatch: { state: 'running', ...ledger } }
+  const store = fakeStore([task])
+  const stale = { runs: [], totals: emptyTotals(), summary: null }
+  await markDispatchCarrying(store, 't-1', { state: 'stopped', at: 123, ...stale })
+  assert.deepEqual(task.dispatch.runs, ledger.runs)
+  assert.deepEqual(task.dispatch.totals, ledger.totals)
+  assert.deepEqual(task.dispatch.summary, ledger.summary)
+  assert.equal(task.dispatch.state, 'stopped')
+})
+
+test('F5：markDispatch 与 markDispatchCarrying 的优先级正好相反（别把两条规则搞反）', async () => {
+  const ledger = ledgerFixture()
+  const task = { id: 't-1', dispatch: { state: 'running', ...ledger } }
+  const store = fakeStore([task])
+  const fresh = { runs: [], totals: emptyTotals(), summary: null }
+  /* markDispatch：印记自带账本 → 以印记为准（要重置账本时用这个）。 */
+  await markDispatch(store, 't-1', { state: 'done', ...fresh })
+  assert.deepEqual(task.dispatch.runs, [])
+  assert.deepEqual(task.dispatch.totals, emptyTotals())
 })

@@ -37,6 +37,37 @@ function makeStore(state) {
   }
 }
 
+/**
+ * 手动放行的 store：mutate 只入队，等 release() 才按 FIFO 落地。
+ * 用来把「结算」和「abort」钉在同一条时间线上，逼出 TOCTOU（F4）：
+ * 真 store 是串行链，结算的 mutate 落地后，abort 的 mutate 才轮得到；
+ * 但 abort 以前是**闭包外**读快照算账本 —— 只要它读快照那一步落在结算落地之前，
+ * 写回去的就是旧账，刚结算的那一轮被顶掉（账本退后一轮）。
+ */
+function makeGatedStore(state) {
+  const queue = []
+  const store = {
+    snapshot: () => state,
+    mutate: fn => new Promise((resolve, reject) => { queue.push({ fn, resolve, reject }) }),
+    /** 按入队顺序把排队的变更落地（真 store 的串行链，这里手动控制落地时机）。 */
+    release() {
+      while (queue.length > 0) {
+        const item = queue.shift()
+        try { item.fn(state); item.resolve(state) } catch (error) { item.reject(error) }
+      }
+    },
+    pending: () => queue.length,
+    readSide: async () => undefined,
+    writeSide: async () => undefined,
+  }
+  return store
+}
+
+/** 让挂起的微任务（await 的读日志等）跑完，好让 mutate 真的入队。 */
+function tick() {
+  return new Promise(resolve => setImmediate(resolve))
+}
+
 function task(overrides = {}) {
   return {
     id: 't-1',
@@ -62,7 +93,7 @@ function task(overrides = {}) {
   }
 }
 
-async function harness(t, { tasks, autoStatuses = [], columns = {} } = {}) {
+async function harness(t, { tasks, autoStatuses = [], columns = {}, store: storeKind = 'sync' } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'studio-deadlock-'))
   t.after(async () => { await rm(dir, { recursive: true, force: true }) })
   const deliveries = []
@@ -92,7 +123,7 @@ async function harness(t, { tasks, autoStatuses = [], columns = {} } = {}) {
     tasks: tasks.map(entry => task(entry)),
     requirements: [],
   }
-  const store = makeStore(state)
+  const store = storeKind === 'gated' ? makeGatedStore(state) : makeStore(state)
   configureDispatcher({
     ensureWorktree: async () => undefined,
     commentTask: async () => {},
@@ -261,4 +292,73 @@ test('D5：连续两轮 toolCalls=0 → 判「派单零产出」（静默秒退�
   assert.equal(summary.zeroOutput, true, '连续两轮 0 工具调用 = 派单零产出')
   assert.equal(summary.effective, false, '没有一轮真的跑过')
   assert.equal(state.tasks[0].dispatch.zeroOutput, true, '卡上也要摊开这个判据（D5）')
+})
+
+/**
+ * F4（架构师评审）：abort 与结算交错时，abort **不能**把刚结算的账本顶回旧值。
+ *
+ * 旧写法（缺陷本体）：abortTask 在 mutate 闭包**外**读 store.snapshot() 拿 prior，
+ * 在闭包外 carryRuns 算好账本，再交给 markDispatch 整条替换 —— 于是
+ * 「读快照」与「闭包执行」之间落地的结算会被旧账覆盖：账本退后一轮。
+ * 修法：账本派生搬进闭包（markDispatchCarrying），谁后写谁读到当下账本。
+ *
+ * 这里用 gated store 把时间线钉死：
+ *   ① 种子结算落地 → 账本 rounds=1；
+ *   ② 第二轮结算的 mutate **入队但没落地**；
+ *   ③ abortTask 触发（此刻快照里的账本还是 rounds=1）；
+ *   ④ release()：先落地结算（rounds→2），再落地 abort 的写入。
+ * 期望：abort 写回后 rounds 仍是 2（刚结算的那轮没丢）。
+ */
+test('F4：abort 与结算交错 → abort 不能把刚结算的账本顶回旧值（TOCTOU）', async t => {
+  const { dispatcher, state, store } = await harness(t, {
+    tasks: [{ status: 'dev', role: 'dev', expert: 'dev', design: null, dispatch: null }],
+    store: 'gated',
+  })
+  const settlement = overrides => ({
+    sid: 'studio-t-1-dev', cardId: 't-1', expert: 'dev', attempts: 1,
+    turns: 2, toolCalls: 5, retries: 0, input: 100, output: 20, cacheRead: 300, calls: 2, total: 420,
+    llmMs: 1000, outcome: 'ok', errorCode: '', errorMessage: '',
+    startedAt: 1, endedAt: 2, durationMs: 1, at: 2, ...overrides,
+  })
+
+  // ① 种子：结算第 1 轮并落地 → 账本 rounds=1
+  const seed = recordSettlementFor(store, {
+    taskId: 't-1', sessionId: 'studio-t-1-dev', expert: 'dev', attempts: 1, at: 2,
+  }, { readSettlement: async () => settlement({ at: 2 }) })
+  await tick()
+  store.release()
+  await seed
+  assert.equal(state.tasks[0].dispatch.totals.rounds, 1, '种子账本要落地')
+  const roundsBeforeAbort = state.tasks[0].dispatch.totals.rounds
+  const runsBeforeAbort = state.tasks[0].dispatch.runs.length
+
+  // ② 第二轮结算：mutate 入队但**不落地**（真实 store 里也是排队等着串行落地）
+  const settleSecond = recordSettlementFor(store, {
+    taskId: 't-1', sessionId: 'studio-t-1-dev', expert: 'dev', attempts: 2, at: 3,
+  }, { readSettlement: async () => settlement({ attempts: 2, at: 3, turns: 3, toolCalls: 7, total: 640 }) })
+  await tick()
+  assert.ok(store.pending() > 0, '第二轮结算的 mutate 应该已经入队')
+
+  // ③ abort：旧写法此刻在闭包外读快照 → 读到的是**结算前**的账本（rounds=1）
+  dispatcher.running.set('t-1:dev', {
+    taskId: 't-1', sessionId: 'studio-t-1-dev', expert: 'dev', team: '',
+    at: Date.now(), status: 'dev', attempts: 2, key: 't-1:dev', state: 'running',
+  })
+  assert.equal(dispatcher.abortTask('t-1', 'dev', '人'), 1, 'abort 要真的停掉这一轮')
+
+  // ④ 落地：先结算（rounds→2），再 abort 的写入
+  store.release()
+  await settleSecond
+
+  const dispatch = state.tasks[0].dispatch
+  assert.equal(dispatch.state, 'stopped', 'abort 要真的生效（否则后面的账本断言是空转）')
+  assert.equal(dispatch.by, '人')
+  assert.equal(dispatch.totals.rounds, 2, '刚结算的那一轮不能被 abort 顶掉（F4）')
+  assert.ok(dispatch.totals.rounds >= roundsBeforeAbort, '账本只能增不能退')
+  assert.equal(dispatch.runs.length, runsBeforeAbort + 1, 'runs 要逐轮累积，不能少一条')
+  const last = dispatch.runs[dispatch.runs.length - 1]
+  assert.equal(last.turns, 3, '最后一轮的明细字段不能丢')
+  assert.equal(last.toolCalls, 7)
+  assert.equal(dispatch.summary.rounds, 2, '看板读的 summary 也要是累计口径')
+  assert.equal(dispatch.summary.toolCalls, 12, '累计工具调用 = 5 + 7')
 })
