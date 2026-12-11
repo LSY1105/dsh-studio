@@ -1,0 +1,15 @@
+{
+  "name": "dsh-event-materializer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "事件信封与去重纯函数：v2 19 字段 → 原型 Trigger 字段映射、内容哈希去重键、时间窗桶合并维度、物化决策",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/dedup.test.mjs test/envelope.test.mjs test/materialize.test.mjs test/mapping.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "UNLICENSED"
+}
