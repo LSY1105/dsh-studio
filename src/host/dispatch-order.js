@@ -49,6 +49,45 @@ export function waitingFor(task, byId) {
   return waiting
 }
 
+/** 这张卡这一轮还能不能被派（BUG-003 的 a6）。
+ *
+ *  - `status === 'done'`：**不参与派单**。已完成的卡在 dispatcher.js:905 会被丢掉，
+ *    可它先进了队列：探针 v17 实测 3 张 done 卡吃掉了 product 3/3 的份额，
+ *    还把 people 从 3 撑到 4、把 share 从 ceil(8/2)=4 压到 ceil(8/3)=3 ——
+ *    等于 done 卡替所有专家把名额压低。先滤掉，份额才算得准。
+ *  - `dispatch.state === 'done'` 的卡**要留着**：dispatcher.js:941-957 的「催派」路径
+ *    （AI 跑完但没换列 → 冷却后再催一次）靠它进计划；滤掉等于废掉催派机制。 */
+const isDispatchable = task => String(task?.status ?? '') !== 'done'
+
+/** 这一轮「大概率派不出去」的判据（BUG-003 的 a9）。
+ *
+ *  dispatcher 的派单循环里有一串 continue：阻塞中、退避冷却中、印记还在跑、
+ *  跑完已推进 —— 这些卡这一轮拿不到新会话，却照样占着计划里的名额，
+ *  把真正能发的卡挤到队列尾（BUG-003 现场：研发 3 张待派卡一张没派出去，
+ *  别人家的卡倒派出去了）。
+ *
+ *  这里只判**配额口径**（「这一轮会不会真发牌」），让 remaining / share / people
+ *  只按真会发牌的卡算。它**不决定派不派**：判定为发不出去的卡照样留在计划里，
+ *  dispatcher 仍要过它们一眼 —— 催派、印记回收、条件自动解阻都走这条路径，
+ *  从计划里删掉就等于废掉那三个机制。
+ *
+ *  返回空串 = 本轮会发牌；否则返回「不占名额」的原因。 */
+export function dispatchBlocker(task, now = Date.now()) {
+  const status = String(task?.status ?? '')
+  if (status === 'done') return 'done'
+  if (task?.blocked !== null && task?.blocked !== undefined) return 'blocked'
+  if ((Number(task?.retryAt) || 0) > Number(now)) return 'cooldown'
+  const mark = task?.dispatch
+  if (mark && typeof mark === 'object' && String(mark.status ?? '') === status) {
+    const state = String(mark.state ?? '')
+    if (state === 'running') return 'running'
+    if (state === 'stopped') return 'stopped'
+    if (state === 'stalled') return 'stalled'
+    if ((state === 'done' || state === 'idle') && mark.advanced === true) return 'advanced'
+  }
+  return ''
+}
+
 /** 给人看的一句话（写进派单日志，说明为什么这一轮没派它）。 */
 export function waitingNote(task, waiting) {
   if (waiting.length === 0) return ''
@@ -99,38 +138,124 @@ export function balanceByAgent(cards, agentOf) {
   return out
 }
 
-/** 这一轮实际要派的卡：按人轮转 + 每人最多 share 张（扣掉他已经在跑的）。
+/** 这一轮实际要派的卡：按人轮转 + 每人本轮最多 share 张新卡，且不超全局剩余容量。
  *
- *  share = ceil(并发上限 / 有活的专家数)。例：上限 2、甲乙都有待办 → 每人 1 张，
- *  不会出现「甲连占两槽、乙一直排不上」。上限 4、3 个人 → 每人 2 张，第三个仍有机会。
+ *  口径（BUG-003，2026-12-10 修）：
+ *  ① 全局硬约束：本轮**新派**的张数 ≤ 剩余容量 remaining = 并发上限 − 在跑会话数。
+ *     在跑的会话已经占着槽位，不能再往上加。
+ *  ② 人均份额 share = ceil(上限 / 有待办卡的专家数)：每人这一轮最多新派 share 张，
+ *     **不再把「他已经在跑几张」从份额里扣掉**。
+ *     2026-12-01 那版（39386c0）把在跑数扣进份额，于是「在跑 2 张、份额正好 2」的专家
+ *     一张新卡都排不上 —— BUG-003 现场：研发 3 张待派卡一张没派出去，别人家的卡倒派出去了。
+ *  ③ 只算**有待办卡**的专家：手上有活儿的人分份额，手上没活儿（只是在跑）的不摊薄份额。
+ *  ④ 顺序可预期：优先级排好后按人轮转（每人内部保持优先级顺序）；被跳过的卡写明跳过理由。
+ *  ⑤ 已完成的卡不进队列（a6）：它反正派不出去（dispatcher.js:905 会丢），却会占掉别人的
+ *     份额、还把 share 压低 —— 在算 people/share 之前先滤掉。
  *  没人负责的卡（ownerOf 解析不出）直接从计划里去掉，不必等 dispatcher 再判一次。 */
 export function planDispatch(holder, tasks, options = {}) {
-  const { limit = 1, ownerOf, running } = options
-  const agentOf = task => {
+  const { limit = 1, ownerOf, running, now = Date.now() } = options
+  /* ownerOf 在 dispatcher 里不便宜（ownerFor + loadByExpert），一张卡只问一次。 */
+  const ownerCache = new Map()
+  const ownerOfTask = task => {
+    const key = String(task?.id ?? '')
+    const cached = ownerCache.get(key)
+    if (cached !== undefined) return cached
     const owner = typeof ownerOf === 'function' ? ownerOf(task) : undefined
-    return String(owner?.expert?.id ?? owner?.team?.id ?? '')
+    const info = {
+      agent: String(owner?.expert?.id ?? owner?.team?.id ?? ''),
+      name: String(owner?.name ?? owner?.expert?.name ?? owner?.team?.name ?? ''),
+    }
+    ownerCache.set(key, info)
+    return info
   }
-  const queue = dispatchQueue(holder, tasks).filter(task => agentOf(task) !== '')
-  const live = new Map()
-  for (const info of running?.values?.() ?? []) {
-    const id = String(info?.expert ?? '')
-    if (id !== '') live.set(id, (live.get(id) ?? 0) + 1)
+  const queue = []
+  for (const task of dispatchQueue(holder, tasks)) {
+    const info = ownerOfTask(task)
+    if (info.agent === '') continue
+    queue.push({ task, agent: info.agent, name: info.name })
   }
-  const people = new Set([...queue.map(agentOf), ...live.keys()].filter(id => id !== ''))
-  const share = agentShare(limit, people.size)
-  const budget = new Map()
+  /* a9：把「这一轮真会发牌」与「这一轮发不出去」分开。
+     只有前者计入名额（remaining / share / people）：阻塞中 / 退避冷却中 /
+     印记还在跑 / 跑完已推进的卡，dispatcher 都会 continue 掉 —— 它们拿不到
+     新会话，却照样占着计划里的名额，把真正能发的卡挤到队列尾。
+     判定为「发不出去」的卡**照样留在计划里**（见 return 处的注释）。 */
+  const ready = []
+  const deferred = []
+  for (const item of queue) {
+    const blocker = dispatchBlocker(item.task, now)
+    if (blocker === '') ready.push(item)
+    else deferred.push({ ...item, reason: blocker })
+  }
+  const liveTotal = [...(running?.values?.() ?? [])].length
+  const slots = Math.max(1, Math.trunc(Number(limit) || 1))
+  const remaining = Math.max(0, slots - liveTotal)
+  const people = new Set(ready.map(item => item.agent))
+  const share = agentShare(slots, people.size)
+  const taken = new Map()
   const out = []
-  for (const task of balanceByAgent(queue, agentOf)) {
-    const agent = agentOf(task)
-    const used = (budget.get(agent) ?? 0) + (live.get(agent) ?? 0)
-    if (used >= share) continue
-    budget.set(agent, (budget.get(agent) ?? 0) + 1)
-    out.push(task)
+  const skipped = []
+  for (const item of balanceByAgent(ready, entry => entry.agent)) {
+    if (out.length >= remaining) { skipped.push({ ...item, reason: 'capacity' }); continue }
+    const used = taken.get(item.agent) ?? 0
+    if (used >= share) { skipped.push({ ...item, reason: 'share' }); continue }
+    taken.set(item.agent, used + 1)
+    out.push(item.task)
   }
-  return out
+  noteSkipped(holder, skipped, { slots, liveTotal, share })
+  noteDeferred(holder, deferred)
+  /* 计划成员 = 真会发牌的 + 这一轮发不出去但 dispatcher 仍要过一眼的。
+     顺序上把「发不出去」的放在前面：它们只会被 continue，不占槽位，
+     这样催派 / 印记回收 / 条件自动解阻每轮都够得着。 */
+  return [...deferred.map(item => item.task), ...out]
 }
 
-/** 每位专家这一轮最多同时在跑几张：并发槽位按「有活的专家数」均分，至少 1 张。 */
+/** 被跳过的卡写一条看得见的理由（同一张卡、同一条理由只记一次，别每 5 秒刷屏）。
+ *  「没派」也要有说法：不然面板上只看到别人家的卡在动，轮空的卡一声不吭。 */
+function noteSkipped(holder, skipped, ctx) {
+  if (!Array.isArray(skipped) || skipped.length === 0) return
+  const seen = holder.dispatchSkipNotes instanceof Map ? holder.dispatchSkipNotes : (holder.dispatchSkipNotes = new Map())
+  const alive = new Set()
+  for (const item of skipped) {
+    const key = String(item.task?.id ?? '')
+    alive.add(key)
+    const code = item.task?.code || key || '卡'
+    const reason = item.reason === 'share'
+      ? `${code} 本轮没派：${item.name || item.agent} 已达本轮人均份额 ${ctx.share} 张`
+      : `${code} 本轮没派：并发槽位已满（在跑 ${ctx.liveTotal}/${ctx.slots}），顺延到下一轮`
+    if (seen.get(key) === reason) continue
+    seen.set(key, reason)
+    holder.note?.(reason)
+  }
+  /* 这一轮没被跳过的卡，从去重表里清掉：它下一轮再被跳过时还要重新说一次。 */
+  for (const key of [...seen.keys()]) if (!alive.has(key)) seen.delete(key)
+}
+
+/** 「这一轮发不出去」的卡也写一条看得见的理由。
+ *  单独一张去重表：跟 quota 跳过的那张分开，免得 noteSkipped 的清理逻辑
+ *  把这里的条目删掉、下一轮又重复刷一遍。 */
+function noteDeferred(holder, deferred) {
+  if (!Array.isArray(deferred) || deferred.length === 0) return
+  const seen = holder.dispatchDeferNotes instanceof Map ? holder.dispatchDeferNotes : (holder.dispatchDeferNotes = new Map())
+  const labels = {
+    blocked: '卡在阻塞中（等人或等条件）',
+    cooldown: '失败退避冷却中',
+    running: '这一列的会话还在跑',
+    stopped: '被人停过，等重新起',
+    stalled: '印记停摆，待回收',
+    advanced: '上一轮已推进到下一棒',
+  }
+  for (const item of deferred) {
+    const key = String(item.task?.id ?? '')
+    const code = item.task?.code || key || '卡'
+    const reason = `${code} 本轮没派：${labels[item.reason] ?? item.reason}`
+    if (seen.get(key) === reason) continue
+    seen.set(key, reason)
+    holder.note?.(reason)
+  }
+}
+
+/** 每位专家这一轮最多新派几张：并发槽位按「有待办卡的专家数」均分，至少 1 张。
+ *  这是**软上限**（本轮新派的张数），不再把「他已经在跑几张」算进去 —— BUG-003 的口径。 */
 export function agentShare(limit, agentCount) {
   const slots = Math.max(1, Math.trunc(Number(limit) || 1))
   const people = Math.max(1, Math.trunc(Number(agentCount) || 1))
@@ -143,9 +268,13 @@ export function agentShare(limit, agentCount) {
  * 排序与依赖判据都不必长在 dispatcher 里（那边有 2000 行闸门）。
  */
 export function dispatchQueue(holder, tasks) {
-  const byId = new Map((Array.isArray(tasks) ? tasks : []).map(item => [String(item?.id ?? ''), item]))
+  const all = Array.isArray(tasks) ? tasks : []
+  /* byId 必须收全量卡：依赖里那张「已完成的卡」要能被认出来（waitingFor 靠它放行）。 */
+  const byId = new Map(all.map(item => [String(item?.id ?? ''), item]))
   const ready = []
-  for (const task of orderedTasks(tasks)) {
+  for (const task of orderedTasks(all)) {
+    /* 已完成的卡不参与派单（a6）：它反正派不出去，却会白占别人的份额。 */
+    if (!isDispatchable(task)) continue
     const waiting = waitingFor(task, byId)
     if (waiting.length > 0) {
       noteWaiting(holder, task, waiting)

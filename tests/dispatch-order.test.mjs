@@ -83,11 +83,15 @@ test('上限 4、两人：每人 2 张（仍在各自额度内平均）', () => 
   assert.deepEqual(plan.map(item => item.id).sort(), ['a1', 'a2', 'b1'])
 })
 
-test('已经有人在跑：先扣掉他占的额度', () => {
+test('已经有人在跑：不再从他的份额里扣（在跑的数只占全局槽位）', () => {
+  // 2026-12-01 那版把「他在跑几张」扣进人均份额，于是「在跑 1 + 份额 1 = 永远 0 张」。
+  // BUG-003 修完的口径：在跑的会话只占全局槽位（上限 2、在跑 1 → 本轮还能派 1 张），
+  // 这一张按轮转给甲（队列里他在前）。回归细节见 tests/dispatch-share.test.mjs。
   const tasks = [card('a1'), card('b1'), card('b2')]
   const running = new Map([['a1', { taskId: 'running-a', expert: 'expert-a' }]])
   const plan = planDispatch({}, tasks, { limit: 2, ownerOf: ownerOf({ a1: ownerA, b1: ownerB, b2: ownerB }), running })
-  assert.deepEqual(plan.map(item => item.id), ['b1'], '甲已占 1 张，这一轮他只到额度；乙拿 1 张')
+  assert.deepEqual(plan.map(item => item.id), ['a1'], '甲不再被扣成 0 张；剩的 1 个槽位按轮转给甲')
+  assert.equal(running.size + plan.length, 2, '总在跑 ≤ 上限')
 })
 
 test('只有一个人有待办时不受均分限制（用满并发）', () => {
