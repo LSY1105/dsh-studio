@@ -1834,13 +1834,14 @@ export function registerTools(ctx, store) {
       taskIds: { type: 'string', description: 'Comma separated task ids; omit to run every card sitting in the test column.' },
       env: { type: 'string', description: 'Test env id or name; omit to use the default env.' },
       concurrency: { type: 'number', description: 'How many cards to run at once (1-8).' },
+      origin: { type: 'string', description: '运行时 origin（scheme://host:port），autoLocal 时只读覆盖 env.baseUrl，不写配置。' },
       by: { type: 'string', description: 'Who triggered the run (your expert name).' },
     },
     async execute(args) {
       const ids = typeof args.taskIds === 'string' && args.taskIds.trim() !== ''
         ? args.taskIds.split(',').map(item => item.trim()).filter(item => item !== '')
         : undefined
-      const result = await runSuite(store, { taskIds: ids, env: args.env, by: String(args.by ?? 'agent'), concurrency: args.concurrency })
+      const result = await runSuite(store, { taskIds: ids, env: args.env, by: String(args.by ?? 'agent'), concurrency: args.concurrency, origin: args.origin })
       const totalCases = result.tasks.reduce((sum, item) => sum + (item.total ?? 0), 0)
       const passCases = result.tasks.reduce((sum, item) => sum + (item.passed ?? 0), 0)
       const bugs = result.tasks.reduce((sum, item) => sum + (item.bugs ?? 0), 0)
@@ -1859,14 +1860,13 @@ export function registerTools(ctx, store) {
     parameters: {
       id: { type: 'string', required: true, description: 'Test task id.' },
       caseId: { type: 'string', description: 'Run just this case; omit to run every case that has a request definition.' },
-      env: { type: 'string', description: 'Test env id or name; omit to use the default env.' },
+      env: { type: 'string', description: 'Test env id or name; omit to use the default env.' }, origin: { type: 'string', description: '运行时 origin（scheme://host:port），autoLocal 时只读覆盖 env.baseUrl，不写配置。' },
       by: { type: 'string', description: 'Who triggered the run (your expert name).' },
     },
     async execute(args) {
       const result = await runTaskCases(store, String(args.id ?? ''), {
         caseIds: args.caseId !== undefined && String(args.caseId).length > 0 ? [String(args.caseId)] : undefined,
-        env: args.env,
-        by: String(args.by ?? 'agent').slice(0, 40),
+        env: args.env, origin: args.origin, by: String(args.by ?? 'agent').slice(0, 40),
       })
       const run = result.run
       return [

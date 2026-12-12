@@ -27,9 +27,9 @@ test('加用例：不填 pointId 继承卡的功能点，填了就以自己为�
       })
     })
     const result = await addAssertedCases(store, 't-p1', [
-      { title: '默认继承', method: 'GET', path: `${base}/a`, expectStatus: 200 },
-      { title: '自己指定', method: 'GET', path: `${base}/b`, expectStatus: 200, pointId: 'p2' },
-      { title: '带上验收条件', method: 'GET', path: `${base}/c`, expectStatus: 200, acceptanceId: 'a1' },
+      { title: '默认继承', method: 'GET', path: `${base}/a`, expectStatus: 200, allowFixedPort: true },
+      { title: '自己指定', method: 'GET', path: `${base}/b`, expectStatus: 200, pointId: 'p2', allowFixedPort: true },
+      { title: '带上验收条件', method: 'GET', path: `${base}/c`, expectStatus: 200, acceptanceId: 'a1', allowFixedPort: true },
     ], { by: '测试专家' })
     assert.equal(result.added, 3)
     const cases = store.snapshot().tasks.find(item => item.id === 't-p1').cases

@@ -31,6 +31,8 @@ import { pickRunner, registerRunner } from './runners.js'
 import { syncArtifact as syncArtifactImpl } from './doc-sync.js'
 import { runDbCase, sanitizeDbCase } from './db-runner.js'
 import { emitEvent } from './events.js'
+import { effectiveTestingEnv } from './test-env-origin.js'
+import { failureKindFromError, failureKindFromStatus, isFixedLocalPortUrl } from './case-url.js'
 import { runShellCase } from './shell-runner.js'
 import { runQualityCommand } from './quality-runner.js'
 import { sanitizeCaseBrowser, runBrowserCase } from './browser-runner.js'
@@ -247,10 +249,14 @@ export function resolveTestingEnv(config, options = {}) {
   const envs = Array.isArray(config?.testing?.envs) ? config.testing.envs : []
   const envId = String(options.env ?? config?.testing?.defaultEnv ?? '')
   const configured = envs.find(item => item.id === envId) ?? envs[0]
-  if (configured !== undefined) return { env: configured, fallback: false }
+  if (configured !== undefined) {
+    /* autoLocal：执行时只读覆盖 baseUrl（不写 config、不重签 Cookie）。关掉时逐字返回原 env。 */
+    const effective = effectiveTestingEnv(configured, options.origin)
+    return { env: effective.env, fallback: false, autoLocal: effective.autoLocal, error: effective.error }
+  }
   const origin = String(options.origin ?? '').trim()
-  if (origin !== '') return { env: { id: 'inline', name: '本机回退（未配置测试环境）', baseUrl: origin, inline: true }, fallback: true }
-  return { env: undefined, fallback: false }
+  if (origin !== '') return { env: { id: 'inline', name: '本机回退（未配置测试环境）', baseUrl: origin, inline: true }, fallback: true, autoLocal: false, error: '' }
+  return { env: undefined, fallback: false, autoLocal: false, error: '' }
 }
 
 /**
@@ -258,7 +264,7 @@ export function resolveTestingEnv(config, options = {}) {
  * 需求准出还会因此被卡住——那不是用例坏了，是环境没开。
  * 任何 HTTP 响应（含 404/500）都算"活着"，只有连不上/超时才算不可达。
  */
-export async function probeEnv(env, config, timeoutMs = 5000) {
+export async function probeEnv(env, config, timeoutMs = 5000, headers = undefined) {
   const baseUrl = String(env?.baseUrl ?? '').trim()
   const id = String(env?.id ?? '')
   if (baseUrl === '') return { ok: false, env: id, baseUrl: '', error: '环境没有填 baseUrl' }
@@ -276,12 +282,16 @@ export async function probeEnv(env, config, timeoutMs = 5000) {
   const timer = setTimeout(() => controller.abort(), Math.max(1000, Math.min(Number(timeoutMs) || 5000, 15000)))
   const started = Date.now()
   try {
-    const response = await fetch(baseUrl, { method: 'GET', signal: controller.signal, redirect: 'manual' })
-    return { ok: true, env: id, baseUrl, status: response.status, ms: Date.now() - started }
+    /* 带上生效 headers（含 env 的 Cookie）：autoLocal 端口轮换后预检就能区分
+       「连不上」（死端口）与「401/403 未授权」（cookie 与端口不匹配）。 */
+    const init = { method: 'GET', signal: controller.signal, redirect: 'manual' }
+    if (headers !== undefined && headers !== null && Object.keys(headers).length > 0) init.headers = headers
+    const response = await fetch(baseUrl, init)
+    return { ok: true, env: id, baseUrl, status: response.status, ms: Date.now() - started, unauthorized: response.status === 401 || response.status === 403 }
   } catch (error) {
     const code = error?.cause?.code ?? error?.code ?? error?.name
     const reason = String(code ?? error?.message ?? error).slice(0, 120)
-    return { ok: false, env: id, baseUrl, error: reason, ms: Date.now() - started }
+    return { ok: false, env: id, baseUrl, error: reason, ms: Date.now() - started, kind: 'network' }
   } finally {
     clearTimeout(timer)
   }
@@ -309,8 +319,9 @@ registerRunner('browser', { match: item => item.browser != null, run: (item, env
 
 async function runHttpCase(item, env, config, seedVars) {
   const started = Date.now()
+  const autoLocal = env?.autoLocal === true
   if (item.http == null) {
-    return { ok: false, status: 0, ms: 0, error: '这条用例还没有可执行的请求定义（method/url）', preview: '' }
+    return { ok: false, status: 0, ms: 0, error: '这条用例还没有可执行的请求定义（method/url）', preview: '', kind: '' }
   }
   const vars = { ...(env.vars ?? {}), ...(item.http.vars ?? {}), ...(seedVars ?? {}) }
   const steps = (item.http.steps ?? []).length > 0
@@ -329,6 +340,7 @@ async function runHttpCase(item, env, config, seedVars) {
   let response = ''
   let status = 0
   let failure = ''
+  let failureKind = '' // 结构化失败分类：network / auth / ''（断言失败不分类）
   for (let index = 0; index < steps.length; index += 1) {
     const step = steps[index]
     const stepStarted = Date.now()
@@ -358,10 +370,13 @@ async function runHttpCase(item, env, config, seedVars) {
     } catch (error) {
       const message = error?.name === 'TimeoutError' ? `超时（>${timeout}ms）` : `${error?.cause?.code ?? error?.message ?? error}`
       failure = `第 ${index + 1} 步：${message}`
-      stepResults.push({ i: index + 1, method: step.method, url, ok: false, status: 0, ms: Date.now() - stepStarted, error: message, preview: '' })
+      failureKind = failureKindFromError(error)
+      stepResults.push({ i: index + 1, method: step.method, url, ok: false, status: 0, ms: Date.now() - stepStarted, error: message, preview: '', kind: failureKind })
       break
     }
     status = resp.status
+    // 结构化分类：autoLocal 下的 401/403 归 auth（可被跳过判据识别），其余不归类。
+    if (failureKind === '' && status >= 200) failureKind = failureKindFromStatus(status, autoLocal)
     preview = text.slice(0, 600)
     response = text.slice(0, 2000)
     for (const [name, path] of Object.entries(step.extract ?? {})) {
@@ -404,6 +419,8 @@ async function runHttpCase(item, env, config, seedVars) {
     preview,
     response,
     steps: stepResults,
+    kind: failureKind,
+    autoLocal,
   }
 }
 
@@ -416,7 +433,9 @@ export async function runTaskCases(store, taskId, options = {}) {
   const task = state.tasks.find(entry => entry.id === String(taskId ?? ''))
   if (task === undefined) throw new Error('任务不存在')
   const config = state.config
-  const { env } = resolveTestingEnv(config, options)
+  const { env, autoLocal: resolvedAutoLocal, error: envError } = resolveTestingEnv(config, options)
+  // autoLocal 取不到运行时 origin ⇒ 整卡不跑、零缺陷卡，绝不猜端口/回落写死的旧地址。
+  if (envError !== '') throw new Error(envError)
   const wanted = Array.isArray(options.caseIds) && options.caseIds.length > 0
     ? new Set(options.caseIds.map(id => String(id)))
     : null
@@ -429,9 +448,13 @@ export async function runTaskCases(store, taskId, options = {}) {
   // 需要测试环境的是「要打地址」的那两种；纯 shell / 数据库用例不该被「环境不可达」挡住。
   if (targets.some(item => item.http != null || (item.browser != null && /^https?:\/\//i.test(String(item.browser.url ?? '')) !== true))) {
     if (env === undefined) throw new Error('还没有配置测试环境（设置 → 测试执行）：加一个环境，或从面板里跑（会回退到宿主自身地址）')
-    const probe = env.inline === true ? { ok: true } : await probeEnv(env, config)
+    // 预检带生效 headers（含 env.Cookie）：端口轮换后能区分「不可达」与「未授权」。
+    const probe = env.inline === true ? { ok: true } : await probeEnv(env, config, 5000, env.headers)
     if (probe.ok !== true) {
       throw new Error(`测试环境「${env.name || env.id}」不可达（${probe.error}）：一条用例都没跑，先把 ${probe.baseUrl || 'baseUrl'} 起来`)
+    }
+    if (probe.unauthorized === true) {
+      throw new Error(`测试环境「${env.name || env.id}」未授权（Cookie 与端口不匹配）：一条用例都没跑`)
     }
   }
 
@@ -452,16 +475,17 @@ export async function runTaskCases(store, taskId, options = {}) {
       if (card === undefined) return
       card.cases = (Array.isArray(card.cases) ? card.cases : []).map(entry => {
         if (entry.id !== item.id) return entry
+        const kindPrefix = outcome.kind === 'network' ? '环境不可达：' : ''
         const note = outcome.ok
           ? `${String(item.http?.method ?? 'GET')} ${String(item.http?.url ?? '')} → ${outcome.status}（${outcome.ms}ms）`
-          : `${String(item.http?.method ?? 'GET')} ${String(item.http?.url ?? '')} → ${outcome.error}`
+          : `${kindPrefix}${String(item.http?.method ?? 'GET')} ${String(item.http?.url ?? '')} → ${outcome.error}`
         return {
           ...entry,
           result: outcome.ok ? 'pass' : 'fail',
           note: note.slice(0, 400),
           by,
           at: Date.now(),
-          lastRun: { at: Date.now(), ok: outcome.ok, status: outcome.status, ms: outcome.ms, error: outcome.error, preview: outcome.preview, response: outcome.response ?? '', env: envId, steps: outcome.steps ?? [] },
+          lastRun: { at: Date.now(), ok: outcome.ok, status: outcome.status, ms: outcome.ms, error: outcome.error, preview: outcome.preview, response: outcome.response ?? '', env: envId, kind: outcome.kind ?? '', autoLocal: resolvedAutoLocal === true, steps: outcome.steps ?? [] },
         }
       })
       card.updatedAt = Date.now()
@@ -535,7 +559,7 @@ export async function runSuite(store, options = {}) {
       cursor += 1
       const id = targets[mine]
       try {
-        const outcome = await runTaskCases(store, id, { env: options.env, by: options.by })
+        const outcome = await runTaskCases(store, id, { env: options.env, by: options.by, origin: options.origin })
         results.push({ taskId: id, ok: true, total: outcome.run.total, passed: outcome.run.passed, failed: outcome.run.failed, bugs: outcome.bugs.length })
       } catch (error) {
         results.push({ taskId: id, ok: false, error: String(error?.message ?? error).slice(0, 300) })
@@ -1740,6 +1764,12 @@ export async function addAssertedCases(store, taskId, rawCases, options = {}) {
         continue
       }
       const absolute = /^https?:\/\//i.test(path)
+      /* p4：拒绝把本机固定端口写死进用例（端口漂移后必红）。显式 allowFixedPort:true 放行，
+         用于确实是本机另一个固定服务的场景，随用例落库可审计。相对路径不受影响。 */
+      if (item.allowFixedPort !== true && isFixedLocalPortUrl(path)) {
+        rejected.push(`「${title}」把本机端口写死在地址 ${path} 里：宿主重启换端口后会失效。改用相对路径（如 /studio-api/state），由测试环境 baseUrl 拼接；确需固定端口再显式 allowFixedPort:true`)
+        continue
+      }
       if (!absolute && String(env?.baseUrl ?? '').trim() === '') {
         rejected.push(`「${title}」只给了相对地址 ${path}，但还没配测试环境 baseUrl：补上环境，或者写完整地址`)
         continue
@@ -1764,7 +1794,7 @@ export async function addAssertedCases(store, taskId, rawCases, options = {}) {
         tier,
         pointId: String(item.pointId ?? '').slice(0, 24),
         acceptanceId: String(item.acceptanceId ?? '').slice(0, 24),
-        http: { method, url: path.slice(0, 500), body: String(item.body ?? '').slice(0, 8000), expectStatus, expectContains, headers: item.headers },
+        http: { method, url: path.slice(0, 500), body: String(item.body ?? '').slice(0, 8000), expectStatus, expectContains, headers: item.headers, allowFixedPort: item.allowFixedPort === true },
       })
       continue
     }

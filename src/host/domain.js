@@ -1276,7 +1276,7 @@ export function sanitizeCaseHttp(raw) {
     /** 0 = 任意 2xx/3xx 都算通过。 */
     expectStatus: Number.isInteger(Number(raw.expectStatus)) ? Math.max(0, Math.min(599, Number(raw.expectStatus))) : 0,
     /** 响应体里必须出现的字符串，空则不比。 */
-    expectContains: String(raw.expectContains ?? '').slice(0, 300),
+    expectContains: String(raw.expectContains ?? '').slice(0, 300), allowFixedPort: raw.allowFixedPort === true,
     timeoutMs: Math.max(0, Math.min(120000, Number(raw.timeoutMs) || 0)),
     steps,
     vars: pickVars(raw.vars),
@@ -1432,7 +1432,7 @@ export function sanitizeEnvs(input) {
         headers[head] = String(value ?? '').slice(0, 500)
       }
     }
-    out.push({ id, name, baseUrl, headers })
+    out.push({ id, name, baseUrl, headers, autoLocal: raw.autoLocal === true }) // p4 autoLocal：只读继承运行时 origin，进白名单防重启抹掉
   }
   return out
 }

@@ -882,7 +882,7 @@ export async function handleTaskRoute({ method, route, req, res, store, url }) {
     const body = await host.readJsonBody(req)
     const options = {
       taskIds: Array.isArray(body.taskIds) ? body.taskIds : undefined,
-      env: body.env,
+      env: body.env, origin: originOf(req), // p4：面板触发的整批回归带上运行时 origin
       by: String(body.by ?? '测试').slice(0, 40),
       concurrency: body.concurrency,
     }
