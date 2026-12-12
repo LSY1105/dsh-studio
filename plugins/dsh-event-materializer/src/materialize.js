@@ -147,11 +147,11 @@ export function planCard({ env, cards = [], threadIndex = {} }) {
     existing = cards.find((card) => cardKeyOf(card) === fingerprint.dedupKey) ?? null
   }
 
+  const severity = severityFor(env)
   const merge = reuse
-    ? mergeIntoThreadCard(fingerprint, existing)
+    ? mergeIntoThreadCard(fingerprint, existing, severity)
     : planMerge(fingerprint, existing)
   const requirement = attributeRequirement(env, { threadIndex, threadCard: reuse ? existing : null })
-  const severity = severityFor(env)
   if (!reuse && requirement.pendingRequirement && !env?.project) {
     // P-1：判不出需求归属时必须「不挂需求 + 挂 project + 标待归需求」；
     // 连 project 都没有就没有任何归属可挂 —— fail closed，不产出无归属的卡。
@@ -169,13 +169,17 @@ export function planCard({ env, cards = [], threadIndex = {} }) {
       // comment 族返回既有卡的 id（消费方 update/merge，不新建）；幂等合并也返回既有卡的 id；
       // 真正新建时为 null。
       cardId: existing ? cardIdOf(existing) : null,
-      title: env.title,
-      type: cardTypeFor(env),
+      // —— comment 族逐字段沿用既有卡（架构评审 MUST-5）——
+      // 评论只补充事实，不得改写既有卡的标题 / 类型 / 严重级 / 正文摘要；
+      // 既有卡缺哪个字段才回落信封/推导值，评论本身不提供标题与类型。
+      title: reuse ? (existing.title ?? env.title) : env.title,
+      type: reuse ? (existing.type ?? cardTypeFor(env)) : cardTypeFor(env),
       // comment 族沿用既有卡的列与角色，不落新列。
       column: reuse ? (existing.column ?? null) : route.column,
       role: reuse ? (existing.role ?? null) : route.role,
       reuseExistingCard: reuse,
-      severity,
+      // 严重级：comment 族沿用既有卡的；新算出的值只作建议给 C2（merge.proposedSeverity）。
+      severity: reuse ? (existing.severity ?? severity) : severity,
       requirementId: requirement.requirementId,
       pointId: requirement.pointId,
       pendingRequirement: requirement.pendingRequirement,
@@ -183,9 +187,13 @@ export function planCard({ env, cards = [], threadIndex = {} }) {
       // 幂等键：新建时是本信封的主键；沿用既有卡时保持既有卡的键不变。
       eventKey: reuse ? (cardKeyOf(existing) ?? fingerprint.dedupKey) : fingerprint.dedupKey,
       envelopeRef: env.eventId,
+      // 最近一次信封引用：comment 复用时 C2 拿它做重复投递的幂等去重键（SHOULD-2）。
+      lastEnvelopeRef: env.eventId,
       occurrences: merge.occurrences,
-      windowBucket: fingerprint.windowBucket,
-      payloadDigest: fingerprint.payloadDigest,
+      // 时间窗桶：comment 族沿用既有卡的桶，是否换窗由 merge.windowChanged 报出。
+      windowBucket: reuse ? (existing.windowBucket ?? fingerprint.windowBucket) : fingerprint.windowBucket,
+      // 正文摘要：comment 族沿用既有卡的（不重写正文）；其余族用本信封的。
+      payloadDigest: reuse ? (existing.payloadDigest ?? fingerprint.payloadDigest) : fingerprint.payloadDigest,
       materializedBy: MATERIALIZED_BY,
       degradedBy: null
     }
@@ -193,16 +201,21 @@ export function planCard({ env, cards = [], threadIndex = {} }) {
 }
 
 /**
- * comment 族的合并判定：沿用 thread 所在卡，只累加 occurrences；
- * 摘要变了才刷新正文。幂等键不参与比较（comment 的主键按 sourceRef 归一，
+ * comment 族的合并判定：沿用 thread 所在卡，只累加 occurrences。
+ * 架构评审 MUST-5：**正文不重写**（contentRefresh 恒 false）—— 评论只补充事实，
+ * 拿评论的摘要去刷新主帖卡正文会把主帖标题/正文冲掉；
+ * 新算出的严重级只作为建议给出（proposedSeverity），由 C2 决定是否升级，**不覆盖既有卡**。
+ * 幂等键不参与比较（comment 的主键按 sourceRef 归一，
  * 每个评论各不相同，比较它会把评论拆成一张张新卡 —— 正是 v2 §2.4 要防的）。
  */
-function mergeIntoThreadCard(fingerprint, card) {
-  const contentRefresh = (card?.payloadDigest ?? null) !== (fingerprint.payloadDigest ?? null)
+function mergeIntoThreadCard(fingerprint, card, severity) {
+  const contentRefresh = false
   return {
     action: 'merge',
     occurrences: (card?.occurrences ?? 0) + 1,
     contentRefresh,
+    digestChanged: (card?.payloadDigest ?? null) !== (fingerprint.payloadDigest ?? null),
+    proposedSeverity: severity ?? null,
     windowChanged: (card?.windowBucket ?? null) !== (fingerprint.windowBucket ?? null),
     mergeMode: 'thread-reuse',
     reason: 'comment 沿用 thread 所在卡'

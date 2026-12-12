@@ -12,8 +12,8 @@ export function isProbeEvent(env) {
   if (env?.payload?.probe === true) return true
   if (env?.payload?.kind === 'probe') return true
   // 探测判定允许直接看 payload：它只影响 severity 与时间窗桶，**不进主键**；
-  // 主键里的错误码只认信封的规范化字段（见 errorCodeOf）。
-  const code = env?.lastErrorCode ?? env?.payload?.errorCode ?? env?.payload?.code ?? ''
+  // 错误码统一走 errorCodeOf（跳过空串），避免「顶层空串遮蔽 payload 的 PROBE_*」漏判。
+  const code = errorCodeOf(env)
   return typeof code === 'string' && code.startsWith('PROBE_')
 }
 
@@ -22,19 +22,35 @@ export function isProbeEvent(env) {
  * sanitizeEnvelope 已把顶层 lastErrorCode 与 payload.errorCode / payload.code 折进这个字段，
  * 所以「顶层写法」与「payload 写法」在主键里完全等价（不再存在两套口径）。
  * 回落分支只服务「未 sanitize 的原始信封」：两条路径给出**同一个值**，主键仍只有一条。
+ *
+ * 语义与 envelope.js 的 firstString **完全一致**（架构评审 MUST-6）：只认非空字符串、
+ * **跳过空串**。原先用 `??` 判空时，空串不是 nullish —— 顶层 `lastErrorCode:''`
+ * 会直接短路、不再回落 payload，导致「原始信封算出的主键 ≠ sanitize 后的主键」
+ * ⇒ 跨进程重算主键必然 miss ⇒ 同一故障重复建卡。
  */
 export function errorCodeOf(env) {
-  const value = env?.lastErrorCode ?? env?.payload?.errorCode ?? env?.payload?.code
-  return typeof value === 'string' ? value : ''
+  const top = env?.lastErrorCode
+  const fromPayload = env?.payload?.errorCode
+  const fromCode = env?.payload?.code
+  if (typeof top === 'string' && top) return top
+  if (typeof fromPayload === 'string' && fromPayload) return fromPayload
+  if (typeof fromCode === 'string' && fromCode) return fromCode
+  return ''
 }
 
 /**
  * 稳定作业标识（不是运行实例 id）：把不同定时作业区分开，避免互相吞并。
  * 同样只认信封的规范化字段 `jobId`（顶层 jobId 与 payload.job / payload.jobId 已折进来）。
+ * 语义与 firstString 一致：**跳过空串**（架构评审 MUST-6）。
  */
 export function jobKeyOf(env) {
-  const value = env?.jobId ?? env?.payload?.job ?? env?.payload?.jobId
-  return typeof value === 'string' ? value : ''
+  const topJob = env?.jobId
+  const payloadJob = env?.payload?.job
+  const payloadJobId = env?.payload?.jobId
+  if (typeof topJob === 'string' && topJob) return topJob
+  if (typeof payloadJob === 'string' && payloadJob) return payloadJob
+  if (typeof payloadJobId === 'string' && payloadJobId) return payloadJobId
+  return ''
 }
 
 /**

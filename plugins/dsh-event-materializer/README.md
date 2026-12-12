@@ -44,6 +44,9 @@ const plan = planCard({ env, cards: [] })    // 去重后的建卡计划（纯�
 - **与 Studio 卡的键对齐**：Studio 卡带的是 `eventKey`，插件侧统一用 `cardKeyOf(card) = card?.eventKey ?? card?.dedupKey ?? null` 取键（找卡、判同卡都走它）。
 - **需求归属三级**：thread 命中 > 信封显式 requirementId > 判不出（不挂需求＋挂 project＋标待归需求，绝不猜）。
 - **severity 缺省 p2**；schedule 失败 p2，**探针类恒 p3**（探针自带 severity 也不升级）。
+- **comment 复用＝逐字段沿用既有卡**（MUST-5）：复用分支的 `title` / `type` / `severity` / `payloadDigest` / `windowBucket` 一律取既有卡（缺字段才回落），`contentRefresh` **恒 false**（评论不重写主帖正文），新严重级只进 `merge.proposedSeverity`。
+- **空串不遮蔽 payload 回落**（MUST-6）：`errorCodeOf` / `jobKeyOf` 只认非空字符串、跳过 `''` ⇒ 原始信封算出的主键 ≡ `sanitizeEnvelope` 后的 `dedupKey`。
+- **C1 判不了的四件事留给 C2**（SHOULD-2～5，详见 `docs/field-mapping.md` §6.1）：comment 重复投递按 `eventId` 幂等、调用方自带 `dedupKey` 一律重算不透传、复用时按 `cardId` 更新（`column` 可能为 null）、长度上限与截断归 C2（截断不得回写 `payloadDigest`）。
 
 ## 自测
 
@@ -52,7 +55,7 @@ cd plugins/dsh-event-materializer
 npm test          # node --test，4 个测试文件（dedup / envelope / materialize / mapping）
 ```
 
-覆盖：U1 去重只 1 张卡、U2 合并不刷正文、U3 cause→落列/角色、U4 需求归属三级、架构评审返工的 MUST-1～MUST-4 ＋ SHOULD-1，以及映射表自洽、插件独立性扫描（当前 39 条）。每条主口径都配一条负控。
+覆盖：U1 去重只 1 张卡、U2 合并不刷正文、U3 cause→落列/角色、U4 需求归属三级、架构评审两轮返工的 MUST-1～MUST-6 ＋ SHOULD-1，以及映射表自洽、插件独立性扫描（当前 43 条）。每条主口径都配一条负控。
 
 ### 负控复核（变异验证）
 
@@ -63,8 +66,8 @@ cd plugins/dsh-event-materializer
 powershell -NoProfile -File test/negative-control.ps1
 ```
 
-十二个变异各自破坏一条已拍板的口径（桶混进主键 / 正文永远刷新 / cause 落列写死 / 判不出也猜需求 / comment 找错卡 / 去掉 fail closed / 主键求值提前 / 错误码不折进信封 / 找卡不认 eventKey / 判同卡不认 eventKey / 探针不封顶 / 错误码丢掉 payload 回落），任何一个不红就说明对应测试没有辨别力。脚本 ASCII-only：Windows PowerShell 5.1 会把无 BOM 的 UTF-8 当 ANSI 读。
+十六个变异各自破坏一条已拍板的口径（桶混进主键 / 正文永远刷新 / cause 落列写死 / 判不出也猜需求 / comment 找错卡 / 去掉 fail closed / 主键求值提前 / 错误码不折进信封 / 找卡不认 eventKey / 判同卡不认 eventKey / 探针不封顶 / 错误码丢掉 payload 回落 / 复用分支 title 改回取本信封 / comment 的 contentRefresh 恒 true / errorCodeOf 改回 `??` / jobKeyOf 改回 `??`），任何一个不红就说明对应测试没有辨别力。脚本 ASCII-only：Windows PowerShell 5.1 会把无 BOM 的 UTF-8 当 ANSI 读。
 
 ## 已知遗留
 
-- **原型源码仍未复核**：原型仓 `deepseek-ai/dsh-superagent-prototype` 不在本机（`gh` 未登录、无 `GH_TOKEN`，取不到 `core/ids.ts`）。本插件的 `key()` 按上游交接件记录的原型口径重写（`sha256(JSON.stringify(values)).hex.slice(0,32)`，同输入同 id），并用独立算出的常量把它钉在测试里；原型源码一旦可读，**必须复核 `core/ids.ts` 的 `key()` 与 `Trigger` 字段表**，若口径有变，映射表与 `src/ids.js` 一并改。
+- **原型源码已复核（2026-12-12）**：原型仓 `deepseek-ai/dsh-superagent-prototype` 当天可读（`gh api` 200），逐项对照结果：① `core/ids.ts` 的 `key()`（`sha256(JSON.stringify(values)).hex.slice(0,32)`）与本插件 `src/ids.js` **逐字同算法**；② `Trigger` 字段清单一致（`id/source/threads[]/actor/human/addressed?/at/text/channel?/url?/meta`），severity/labels/repo 外挂到 `ext` 的判断成立；③ `threads[]` 是数组且 `threads[0]` 为主线程；④ `trigger.channel` 是 `ChannelRef {source, thread, address}`（原型注释：write-only address on a thread）⇒ 「来源渠道走 `trigger.source`、回复地址走 `trigger.channel`」**不是同名字段两套语义**；⑤ `human` / `addressed` 由 C1 尽力填但不在 v2 的 19 字段信封内、不进主键；⑥ 原型 `threadKey` 格式是 `source:id`，C1 当不透明串透传、不自己重算。若原型仓再变，`docs/field-mapping.md` 与 `src/ids.js` 一并改，`test/mapping.test.mjs` 会立刻把漂移顶红。

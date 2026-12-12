@@ -24,7 +24,7 @@
 | 13 | sourceRef | trigger.url | 映射 | 仅 http(s) 才进 url；非 http(s) 原值留在 ext.sourceRef | —（已迁入原生字段） |
 | 14 | occurredAt | trigger.at | 映射 | 事件发生时间，ISO 8601 | —（已迁入原生字段） |
 | 15 | receivedAt | ext.receivedAt | 外挂 | 平台接收时间，与发生时间分开记 | Trigger 只有 at（发生时间），平台接收时间单独记 |
-| 16 | dedupKey | trigger.id | 映射 | **去重主键＝原型内容哈希**，见 §4 | —（已迁入原生字段） |
+| 16 | dedupKey | trigger.id | 映射 | **去重主键＝原型内容哈希**，见 §4；**调用方自带 dedupKey 一律重算、不透传**（SHOULD-3，见 §6.1） | —（已迁入原生字段） |
 | 17 | threadKey | trigger.threads[0].id | 映射 | 会话线程键，配 trigger.threads[0].source＝channel | —（已迁入原生字段；数组语义见裁定④） |
 | 18 | severity | ext.severity | 外挂 | 严重级，缺省按 P-3 推导 | Trigger 无 severity（裁定③：物化器填、C3 消费） |
 | 19 | attempt | ext.attempt | 外挂 | 同一信封的第几次投递 | Trigger 无投递次数字段 |
@@ -46,6 +46,8 @@
 6. **需求归属三级**（v2 §2.5 / P-1）：threadKey 命中已有卡 → 挂那条卡的需求；信封显式带 requirementId → 直接挂；判不出 → **不挂需求 + 挂 project + 标「待归需求」，绝不猜需求**。
 7. **cause → 落列/角色**（v2 §2.4）：见 §3。
 8. **comment 族只沿用、不新建**（v2 §2.4 / MUST-1）：`cause=comment` 必须沿用 threadKey 所在卡；**查不到该卡就 fail closed 抛错**，绝不新建 `column=null` 的孤儿卡。
+9. **comment 复用＝逐字段沿用既有卡，不是用评论改写它**（架构评审 round2 / MUST-5）：复用分支返回的 `card` 的 `title` / `type` / `severity` / `payloadDigest` / `windowBucket` 一律取既有卡（既有卡缺哪个字段才回落推导值）；`mergeIntoThreadCard` 的 `contentRefresh` 对 comment 族**恒 false**（评论正文不重写主帖正文）；新算出的严重级只放 `merge.proposedSeverity` 供 C2 决定是否升级，**不直接覆盖既有卡**；`card.lastEnvelopeRef = env.eventId` 留最近一次信封引用。**非 comment 族的同键合并不受此条约束**（那条路径用新信封刷新 title/payloadDigest 是预期行为）。
+10. **错误码/作业键的取值语义与 `firstString` 一致：只认非空字符串、跳过 `''`**（架构评审 round2 / MUST-6）：`errorCodeOf` / `jobKeyOf` 逐个候选「非空字符串才取值」，**空串不再遮蔽 payload 回落** ⇒ 原始信封（生产者最常见的 `lastErrorCode: ''` / `jobId: ''` 形状）算出的主键 ≡ `sanitizeEnvelope` 后的 `dedupKey`。`isProbeEvent` 读错误码也统一走 `errorCodeOf(env)`。
 
 ## 3. cause → 落列与角色（v2 §2.4）
 
@@ -63,7 +65,9 @@
 - **单次事件族**（issue / pr / webhook / chat）：主键＝key(`${source}-${cause}`, repo, sourceRef)。投递实例 id（eventId）不进主键。
 - **重复事件族**（schedule）：主键＝key(`${source}-schedule`, repo, errorCode, jobKey)；桶（UTC 日桶，探针类 15 分钟桶）只作**附加合并维度**，换桶不换卡。
 - **合并规则**：同 `dedupKey` → 同一张卡，`occurrences` 累加；`payloadDigest` 变了才刷新正文（contentRefresh）；桶变了记 `windowChanged` 与 `mergeMode=new-window`。
+- **comment 族的合并是「沿用」不是「改写」**（MUST-5）：复用分支 `card.title/type/severity/payloadDigest/windowBucket` 逐字段取既有卡（既有卡缺字段才回落推导值），`merge.contentRefresh` **恒 false**（评论摘要变化只记 `merge.digestChanged=true`，不重写主帖正文），新算出的严重级只进 `merge.proposedSeverity`。非 comment 族仍按上条「digest 变了才刷新正文」。
 - **主键取值路径**：`dedupKey` 在扩展字段合并之后求值，`env.dedupKey === contentHash(env)`；顶层 `lastErrorCode` 与 `payload.errorCode`、顶层 `jobId` 与 `payload.job` 归一到同一个键（MUST-2 / MUST-3）。
+- **空串不许遮蔽 payload 回落**（MUST-6）：`errorCodeOf` / `jobKeyOf` 与 `firstString` 同语义——只认非空字符串、跳过 `''`。所以「顶层 `lastErrorCode: ''` + payload 带 errorCode」「顶层 `jobId: ''` + payload 带 job」「压根不写顶层字段」三种写法算出**同一个主键**，且与 `sanitizeEnvelope` 后的 `dedupKey` 一致（生产者把字段初始化成 `''` 是最常见形状，这条不成立就会幂等 miss → 重复建卡）。
 - **与 Studio 卡的键对齐**（MUST-4）：Studio 建的卡带的是 **`eventKey`**，不是 `dedupKey`。插件侧统一用 `cardKeyOf(card) = card?.eventKey ?? card?.dedupKey ?? null` 取键：`planCard` 找既有卡用 `cardKeyOf(card)`，`planMerge` 判「同卡」同样用 `cardKeyOf(card)`。只有 Studio 卡**带** `eventKey`（或 `dedupKey`）时才可能合并成功。
 
 ## 5. 用例对照（a2 验收条件）
@@ -81,6 +85,8 @@
 | MUST-3 错误码单一路径 | 顶层 lastErrorCode 折进信封且 `ext.lastErrorCode` 同值；顶层与 payload 写法同键 | `test/envelope.test.mjs`、`test/dedup.test.mjs` |
 | MUST-4 Studio 卡 eventKey ⇄ 插件 dedupKey | Studio 形状卡（带 eventKey）→ action=merge、cardId 命中、occurrences=2 | `test/dedup.test.mjs` |
 | SHOULD-1 探针严重级封顶 | 探针＋severity p0/p1 → 一律 p3；非探针 p1 仍 p1 | `test/envelope.test.mjs` |
+| MUST-5 comment 复用逐字段沿用既有卡 | 既有卡 title/type/severity/payloadDigest 一律沿用；`merge.contentRefresh` 恒 false；新严重级只进 `merge.proposedSeverity`；`card.lastEnvelopeRef`＝本信封 eventId；既有卡缺字段才回落推导值 | `test/materialize.test.mjs` |
+| MUST-6 空串不遮蔽 payload 回落 | 顶层 `lastErrorCode:''` / `jobId:''` ⇒ 回落 payload 且 ≡ `sanitizeEnvelope` 后的 `dedupKey`；换 job 必须换键 | `test/dedup.test.mjs` |
 
 每条主口径都配一条负控（断言层面的负控），负控**是否有辨别力**再用变异验证单独证明，见 §7。
 
@@ -91,6 +97,19 @@
 - **判不出需求且没带 project 时 `planCard` 直接抛错**：P-1 要求「必须挂 project」，机器上就用 fail closed 兜住，不产出无归属的卡。
 - **只做纯函数**：不写库、不建卡、不派单、不碰 dsh-studio 仓库代码；C2 才负责落库。
 - 未决：无新增待拍板项（P-1 / P-2 / P-3 已由产品拍板）。
+
+### 6.1 C2 交接契约（SHOULD-2～SHOULD-5，架构评审 round2 要求落文档）
+
+C1 只产出**纯函数**与**去重计划**；下面四条 C1 判不了、也不猜，是 **C2（Studio 侧幂等建卡）必须接着做的口径**：
+
+| 编号 | 问题 | C1 的现状 | C2 必须怎么做 |
+|---|---|---|---|
+| SHOULD-2 | **comment 重复投递不幂等**：同一条评论投递两次 ⇒ `occurrences` 1→2 | C1 刻意不比较 comment 的 eventId（卡上没有「已见 eventId 集合」），**判重做不到**，只保证**不新建卡** | **comment 族幂等由 C2 按 `eventId` 负责**：C2 侧记 `seenEnvelopeRefs`（或等价集合），命中即 `action='duplicate'` 且 `occurrences` **不增**；否则按 `occurrences` 记账会把评论数虚增。C1 的 `occurrences` 只能当「到达次数」读，不能当「唯一评论数」 |
+| SHOULD-3 | **调用方自带 `dedupKey` 被静默重算** | `sanitizeEnvelope` 无条件 `envelope.dedupKey = contentHash(envelope)`；而 `fingerprintOf` 仍是 `env?.dedupKey ?? contentHash(env)` ⇒「sanitize 后重算、原始信封透传」两套行为并存 | **口径写死：调用方自带 `dedupKey` 一律重算、不透传**（`src/envelope.js` 里 `envelope.dedupKey = contentHash(envelope)`）。C2 若要认调用方的键，必须自己重算同一份内容哈希，不得直接采信 `env.dedupKey`；跨进程对账按同一算法重算 |
+| SHOULD-4 | **comment 复用可能返回 `column=null`** | 既有卡没有 `column` 字段时，reuse 分支的 `card.column` 就是 `null`（`action` 仍是 `merge`） | **C2 只能按 `cardId` 更新既有卡**，不得把 `column=null` 当成「建卡列」去建新卡；`column` 缺失时按 C2 自己的列映射兜底，并建议 C2 在卡上补 `columnSource:'existing'|'route'` 标来源 |
+| SHOULD-5 | **没有长度上限** | 20 万字符的 `title`/`payload` 原样通过（C1 不截断是对的：截断会改内容哈希） | **长度上限与截断归 C2**：C2 落库/展示时截断（截断只影响展示层，**不得回写 `payloadDigest`**，否则幂等主键会漂）；信封与 payloadDigest 保持原样 |
+
+> 另有 SHOULD-6（定稿稿 §2.3 的 severity 原文与裁定 P-3 不同步）属产品侧文档口径，不在 C1 返工范围，已 @产品经理 补写。
 
 ## 7. 负控的辨别力（变异验证）
 
@@ -110,8 +129,12 @@
 | M10-MUST4 | `planMerge` 用 `card.dedupKey` 判同卡 | MUST-4「同卡判定用 cardKeyOf」 | **红**（exit=1，fail=1） |
 | M11-SHOULD1 | 探针不再封顶 p3（透传 severity） | SHOULD-1「探针类恒 p3」 | **红**（exit=1，fail=1） |
 | M12-MUST2 | 错误码去掉 payload 回落分支 | MUST-2「原始信封与规范化信封同键」 | **红**（exit=1，fail=1） |
+| M13-MUST5 | comment 复用分支的 `title` 改回取本信封 | MUST-5「复用＝逐字段沿用既有卡」 | **红**（exit=1，fail=1） |
+| M14-MUST5 | comment 族的 `contentRefresh` 改成恒 true | MUST-5「comment 复用恒不刷正文」 | **红**（exit=1，fail=1） |
+| M15-MUST6 | `errorCodeOf` 改回 `??` 判空（顶层空串遮蔽回落） | MUST-6「空串不遮蔽 payload 回落」 | **红**（exit=1，fail=1） |
+| M16-MUST6 | `jobKeyOf` 改回 `??` 判空 | MUST-6「原始信封与 sanitize 后同键」 | **红**（exit=1，fail=1） |
 
-十二次变异后源码均**逐字节还原**（`restored=True`），还原后全量复跑 `# pass 39 / # fail 0 / exit 0`。复跑命令：
+十六次变异后源码均**逐字节还原**（`restored=True`），还原后全量复跑 `# pass 43 / # fail 0 / exit 0`。复跑命令：
 
 ```powershell
 cd plugins/dsh-event-materializer
@@ -121,8 +144,14 @@ powershell -NoProfile -File test/negative-control.ps1
 ## 8. 原型源码复核状态（遗留）
 
 - 本表与实现的**原型依据**是上游交接件记录的原型口径（Trigger 字段 `id / source / threads[] / actor / human / addressed / at / text / channel? / url? / meta`，`core/ids.ts` 的 `key()`＝`sha256(JSON.stringify(values)).hex.slice(0,32)`，同输入同 id），来源是本卡评论 c-fab40a 记录的架构师会话读码结论。
-- **原型源码至今未复核**：原型仓 `deepseek-ai/dsh-superagent-prototype` 不在本机，`gh` 未登录且无 `GH_TOKEN`，取不到 `core/ids.ts`（2026-12-11 实测）。因此 `src/ids.js` 是按同一算法**重写**的一份，并用独立算出的常量（`sha256('["a","b"]')` 前 32 位）把它钉在测试里。
-- 原型源码一旦可读，**必须复核**：`core/ids.ts` 的 `key()` 算法、`Trigger` 的字段清单与 `threads[]` 语义、`trigger.channel` 的确切含义。口径有变时，`docs/field-mapping.md` 与 `src/ids.js` 一并改，`test/mapping.test.mjs` 会立刻把漂移顶红。
+- **原型源码已于 2026-12-12 复核通过**（`gh` 已登录，`gh api repos/deepseek-ai/dsh-superagent-prototype` 200，public/main）。逐项对照结果：
+  1. **`core/ids.ts` 的 `key()` 与 `src/ids.js` 逐字同算法**：原型 `createHash('sha256').update(JSON.stringify(values)).digest('hex').slice(0, 32)` ≡ 本插件 `key(...values)`（同输入同 id、同 32 位十六进制前缀）⇒ §1 字段 16「去重主键＝原型内容哈希」得到源码印证。
+  2. **`Trigger` 字段清单与本表一致**（`src/core/model.ts`）：`id / source / threads[] / actor / human / addressed? / at / text / channel? / url? / meta` ⇒ 裁定③「severity / labels / repo 外挂到 ext」成立（Trigger 确实没有这三类字段）。
+  3. **`threads[]` 是一等公民数组**：`threads: ThreadRef[]`，`ThreadRef = { source, id }`，原型注释明确「`threads[0]` 是承载评估的主线程」⇒ §2 ④ 的数组语义与「落 `threads[0].id` ＋ `.source`＝channel」得到印证。
+  4. **`trigger.channel` 确为「回复/写地址」**：`ChannelRef = { source, thread, address }`，原型注释是「*Write-only address on a thread*；地址格式归来源方管」⇒ §2 ①「来源渠道走 `trigger.source`、回复地址走 `trigger.channel`」**不是同名字段两套语义**，处置得到源码印证（本插件 `buildTrigger` 正是按 `{source, thread, address}` 三段填 `trigger.channel`）。
+  5. **两个 prototype 字段由 C1 尽力填、不进 19 字段信封**：`human`（`buildTrigger` 取 `env.human ?? env.payload?.actorType === 'user'`）、`addressed`（`'mention' | 'direct'`，只在上游显式给出时填）——它们在 v2 的 19 字段里没有来源字段，故只出现在信封的**可选扩展**（`src/envelope.js` 的 `human` / `addressed`），不进主键。
+  6. **原型的 `threadKey` 格式是 `source:id`**（`model.ts` 的 `threadKey = (ref) => `${ref.source}:${ref.id}``），但那属于来源适配器的推导规则；C1 把 `threadKey` 当**不透明串**透传（只要求 `threads[0].id` 命中同一条卡），不自己重算 ⇒ 与原型不冲突。
+- **残留风险**：原型仓随时可能变动；若 `core/ids.ts` 的 `key()` 或 `Trigger` 字段清单再变，`docs/field-mapping.md` 与 `src/ids.js` 一并改，`test/mapping.test.mjs` 会立刻把漂移顶红（映射表 19 行与实现逐字段比对，文档改了实现没改必红）。
 
 ## 9. 架构评审返工记录（2026-12-11）
 
@@ -137,3 +166,31 @@ powershell -NoProfile -File test/negative-control.ps1
 | SHOULD-1 | 探针类事件严重级封顶 p3 | `severityFor` 把探针分支提到最前，恒返回 p3（探针自带 severity 也不升级） | `src/envelope.js` ＋ `test/envelope.test.mjs` |
 
 证据：插件 `npm test` → `# tests 39 / # pass 39 / # fail 0`；`powershell -NoProfile -File test/negative-control.ps1` → 12 个变异全红 ＋ 末行 `RESTORE-BASELINE exit=0 pass=39 fail=0`；Studio 侧 `node --test tests/repo.test.mjs` → `# tests 81 / # pass 81 / # fail 0`。
+
+## 10. 架构评审 round 2 返工记录（2026-12-12）
+
+第二轮架构评审结论仍是 **changes_requested**，但首轮 4 条 MUST ＋ SHOULD-1 已全部确认落地；本轮只剩 2 条 MUST。本轮**只改两处**，不动 19 字段信封结构、不动映射表 19 行、不动非 comment 族的同键合并、不碰 dsh-studio 既有代码：
+
+| 编号 | 评审意见 | 本轮修复 | 落点 |
+|---|---|---|---|
+| MUST-5 | comment 复用分支用评论覆盖既有卡的 title/type/severity/payloadDigest，且 `contentRefresh=true` | 复用分支**逐字段取既有卡**（`existing.title ?? env.title` / `existing.type ?? cardTypeFor(env)` / `existing.severity ?? severity` / `existing.payloadDigest ?? fingerprint.payloadDigest` / `existing.windowBucket ?? fingerprint.windowBucket`，既有卡缺字段才回落推导值）；`mergeIntoThreadCard` 的 `contentRefresh` 对 comment 族**恒 false**；新算出的严重级只进 `merge.proposedSeverity`，**不直接覆盖既有卡**；card 补 `lastEnvelopeRef = env.eventId` 留最近一次信封引用 | `src/materialize.js` ＋ `test/materialize.test.mjs`（MUST-5①②） |
+| MUST-6 | `errorCodeOf` / `jobKeyOf` 用 `??` 判空，顶层空串遮蔽 payload 回落 ⇒ 原始信封主键 ≠ sanitize 后主键 | 两函数改成与 `firstString` 同语义：**只认非空字符串、跳过 `''`**；`isProbeEvent` 读错误码统一走 `errorCodeOf(env)` | `src/dedup.js` ＋ `test/dedup.test.mjs`（MUST-6①②） |
+
+SHOULD-2～SHOULD-5 不靠代码实现，已落 **§6.1 C2 交接契约**（写清归属与边界）。SHOULD-6 属产品侧文档口径，已 @产品经理。
+
+证据（2026-12-12 实跑，原文数字）：
+
+```
+node --test test/dedup.test.mjs test/envelope.test.mjs test/materialize.test.mjs test/mapping.test.mjs
+# tests 43
+# pass 43
+# fail 0
+# exit 0
+
+powershell -NoProfile -ExecutionPolicy Bypass -File test/negative-control.ps1
+... M1–M16 全部 RED-OK | restored=True
+RESTORE-BASELINE exit=0 pass=43 fail=0
+RESULT PASS (16 mutations red, baseline green)
+```
+
+首轮 39 条 ＋ 本轮 4 条主测（MUST-5①②、MUST-6①②）＝ 43 条；新增 4 条变异 M13–M16 见 §7。

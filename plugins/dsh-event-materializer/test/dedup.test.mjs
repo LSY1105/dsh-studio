@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { sanitizeEnvelope } from '../src/envelope.js'
-import { fingerprintOf, planMerge, windowBucketFor, dayBucket, probeBucket, contentHash } from '../src/dedup.js'
+import { fingerprintOf, planMerge, windowBucketFor, dayBucket, probeBucket, contentHash, errorCodeOf, jobKeyOf } from '../src/dedup.js'
 import { planCard } from '../src/materialize.js'
 import { SAMPLE, scheduleSample } from './fixtures.mjs'
 
@@ -149,4 +149,34 @@ test('MUST-4：Studio 卡形状（eventKey）喂进 planCard → 必须 merge �
   assert.equal(second.action, 'merge', 'Studio 卡用 eventKey，查找必须命中（不许静默新建）')
   assert.equal(second.card.occurrences, 2, '合并后 occurrences 必须累加')
   assert.equal(second.card.cardId, 't-studio', '必须返回既有卡的 id，消费方才知道更新哪张卡')
+})
+
+// —— 架构评审 MUST-6：空串不许遮蔽 payload 回落（?? 判空把空串当「有值」）——
+// 根因：`env.lastErrorCode ?? env.payload?.errorCode` 里空串不是 nullish，
+// 顶层空串会直接短路 ⇒ 原始信封算出的主键 ≠ sanitize 后的主键 ⇒ 幂等必然 miss。
+test('MUST-6①：顶层错误码是空串时必须回落 payload，且与 sanitize 后同主键', () => {
+  const raw = scheduleSample({ lastErrorCode: '', payload: { errorCode: 'E_TIMEOUT', message: 'timeout' } })
+  const sanitized = sanitizeEnvelope(raw)
+  assert.equal(errorCodeOf(raw), 'E_TIMEOUT', '顶层空串不许遮蔽 payload 的错误码')
+  assert.equal(errorCodeOf(sanitized), 'E_TIMEOUT', 'sanitize 后折出同一个错误码')
+  assert.equal(contentHash(raw), sanitized.dedupKey, '原始信封与 sanitize 后必须同主键（否则跨进程幂等 miss）')
+  assert.equal(fingerprintOf(raw).dedupKey, sanitized.dedupKey, '指纹也必须一致')
+  assert.equal(
+    contentHash(scheduleSample()),
+    sanitized.dedupKey,
+    '顶层写空串与压根不写必须是同一个主键（空串等价于缺省）'
+  )
+})
+
+test('MUST-6②：顶层作业键是空串时必须回落 payload.job，同键不拆卡', () => {
+  const raw = scheduleSample({ jobId: '', payload: { errorCode: 'E_TIMEOUT', job: 'nightly' } })
+  const sanitized = sanitizeEnvelope(raw)
+  assert.equal(jobKeyOf(raw), 'nightly', '顶层空串不许遮蔽 payload 的作业键')
+  assert.equal(jobKeyOf(sanitized), 'nightly', 'sanitize 后折出同一个作业键')
+  assert.equal(contentHash(raw), sanitized.dedupKey, '原始信封与 sanitize 后必须同主键')
+  const withoutTop = scheduleSample({ payload: { errorCode: 'E_TIMEOUT', job: 'nightly' } })
+  assert.equal(contentHash(raw), contentHash(withoutTop), '顶层写空串与不写必须是同一个主键')
+  // 判别力：换作业键必须换主键（否则回落规则会把不同作业吞成一张卡）
+  const otherJob = scheduleSample({ payload: { errorCode: 'E_TIMEOUT', job: 'weekly' } })
+  assert.notEqual(contentHash(otherJob), contentHash(raw), '换作业键必须换主键')
 })

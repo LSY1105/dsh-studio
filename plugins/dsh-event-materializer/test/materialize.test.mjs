@@ -158,3 +158,78 @@ test('MUST-1②：comment 没命中任何既有卡 → fail closed 抛错（不�
   const env = sanitizeEnvelope({ ...SAMPLE, cause: 'comment' })
   assert.throws(() => planCard({ env, cards: [] }), /thread/, '查不到 thread 所在卡必须抛错，不许新建卡')
 })
+
+// —— 架构评审 MUST-5：comment 复用分支必须逐字段沿用既有卡 ——
+// 根因：复用分支拿**评论**的值去覆盖既有卡的 title / type / severity / payloadDigest，
+// 后果是 C2 一次评论就能把 bug 卡标题改成评论标题、bug 翻成 requirement、p1 降成 p2、正文被重写。
+test('MUST-5①：comment 复用既有卡 → 标题/类型/严重级/正文摘要逐字段沿用，不许被评论覆盖', () => {
+  const env = sanitizeEnvelope({
+    ...SAMPLE,
+    cause: 'comment',
+    title: '评论标题：补充复现步骤',
+    severity: 'p0',
+    sourceRef: 'https://github.com/owner/repo/issues/42#1'
+  })
+  const existing = {
+    cardId: 't-existing',
+    threadKey: 'github:owner/repo#42',
+    title: '原卡标题：登录接口 500',
+    type: 'bug',
+    severity: 'p1',
+    column: 'dev_ready',
+    role: 'dev',
+    requirementId: 'req-1',
+    pointId: 'p1',
+    project: 'superagent',
+    payloadDigest: 'sha1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    windowBucket: '2026-12-11',
+    occurrences: 3
+  }
+  const plan = planCard({ env, cards: [existing] })
+  assert.equal(plan.action, 'merge')
+  assert.equal(plan.card.cardId, 't-existing')
+  assert.equal(plan.card.title, '原卡标题：登录接口 500', '评论不许改写既有卡的标题')
+  assert.equal(plan.card.type, 'bug', '评论不许把 bug 卡翻成 requirement')
+  assert.equal(plan.card.severity, 'p1', '评论不许把既有卡的 p1 降级')
+  assert.equal(plan.card.payloadDigest, 'sha1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '评论不许用评论摘要重写主帖正文')
+  assert.equal(plan.merge.contentRefresh, false, 'comment 族正文恒不重写')
+  assert.equal(plan.merge.proposedSeverity, 'p0', '新算出的严重级只作建议，不覆盖既有卡')
+  assert.equal(plan.severity, 'p0', '计划层仍如实报出新算出的严重级')
+  assert.equal(plan.card.lastEnvelopeRef, env.eventId, '卡上要留最近一次信封引用')
+  assert.equal(plan.card.occurrences, 4, 'occurrences 继续累加')
+})
+
+test('MUST-5②：既有卡缺字段才回落推导值；非 comment 族的同键合并不受影响', () => {
+  const env = sanitizeEnvelope({ ...SAMPLE, cause: 'comment', sourceRef: 'https://github.com/owner/repo/issues/42#1' })
+  const bare = {
+    cardId: 't-bare',
+    threadKey: 'github:owner/repo#42',
+    column: 'clarify',
+    role: 'product',
+    requirementId: 'req-1',
+    project: 'superagent',
+    occurrences: 1
+  }
+  const plan = planCard({ env, cards: [bare] })
+  assert.equal(plan.card.title, env.title, '既有卡没标题才回落信封标题')
+  assert.equal(plan.card.type, 'requirement', '既有卡没类型才回落 cardTypeFor')
+  assert.equal(plan.card.severity, 'p2', '既有卡没严重级才回落推导值')
+  assert.equal(plan.card.payloadDigest, plan.fingerprint.payloadDigest, '既有卡没摘要才回落本信封摘要')
+  assert.equal(plan.merge.contentRefresh, false, 'comment 族正文恒不重写（哪怕摘要不同）')
+  assert.equal(plan.merge.digestChanged, true, '摘要确实变了，但要如实报出来')
+
+  // 非 comment 族：同幂等键 + 摘要变了 → 正文仍要刷新（本轮不许改这条语义）
+  const scheduleEnv = sanitizeEnvelope(scheduleSample())
+  const first = planCard({ env: scheduleEnv, cards: [] })
+  const existing = {
+    cardId: 't-x',
+    dedupKey: first.fingerprint.dedupKey,
+    payloadDigest: 'sha1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    windowBucket: first.fingerprint.windowBucket,
+    occurrences: 1
+  }
+  const merged = planCard({ env: scheduleEnv, cards: [existing] })
+  assert.equal(merged.merge.contentRefresh, true, '非 comment 族：摘要变了仍要刷新正文')
+  assert.equal(merged.card.severity, 'p2', '非 comment 族：新信封的严重级照旧生效')
+  assert.equal(merged.card.title, scheduleEnv.title, '非 comment 族：标题照旧取本信封')
+})

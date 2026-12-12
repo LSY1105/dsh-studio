@@ -98,10 +98,42 @@ $mutations = @(
   },
   @{
     id   = 'M12-MUST2'
-    desc = 'error code loses its payload fallback (breaks MUST-2: one single key path for raw envelopes)'
+    desc = 'error code loses its payload fallback (breaks MUST-2/MUST-6: one single key path for raw envelopes)'
     file = 'src/dedup.js'
-    from = 'const value = env?.lastErrorCode ?? env?.payload?.errorCode ?? env?.payload?.code'
-    to   = 'const value = env?.lastErrorCode'
+    from = "  if (typeof fromPayload === 'string' && fromPayload) return fromPayload"
+    to   = '  // MUT: payload error-code fallback removed'
+    tests = @('test/dedup.test.mjs')
+  },
+  @{
+    id   = 'M13-MUST5'
+    desc = 'comment overwrites the existing card title (breaks MUST-5: reuse must keep the original card fields)'
+    file = 'src/materialize.js'
+    from = '      title: reuse ? (existing.title ?? env.title) : env.title,'
+    to   = '      title: env.title,'
+    tests = @('test/materialize.test.mjs')
+  },
+  @{
+    id   = 'M14-MUST5'
+    desc = 'comment refreshes the card body (breaks MUST-5: comment family never rewrites the main body)'
+    file = 'src/materialize.js'
+    from = '  const contentRefresh = false'
+    to   = '  const contentRefresh = true'
+    tests = @('test/materialize.test.mjs')
+  },
+  @{
+    id   = 'M15-MUST6'
+    desc = 'empty top-level error code no longer falls back to payload (breaks MUST-6: empty string must not shadow the payload)'
+    file = 'src/dedup.js'
+    from = "  if (typeof top === 'string' && top) return top"
+    to   = "  if (typeof top === 'string') return top"
+    tests = @('test/dedup.test.mjs')
+  },
+  @{
+    id   = 'M16-MUST6'
+    desc = 'empty top-level job key no longer falls back to payload (breaks MUST-6: empty string must not shadow the payload)'
+    file = 'src/dedup.js'
+    from = "  if (typeof topJob === 'string' && topJob) return topJob"
+    to   = "  if (typeof topJob === 'string') return topJob"
     tests = @('test/dedup.test.mjs')
   }
 )
@@ -147,5 +179,5 @@ $baseFail = ([regex]::Match($out, '(?m)^# fail (\d+)\s*$')).Groups[1].Value
 if ($baseCode -ne 0 -or [int]$baseFail -ne 0) { $failedMutations += 1 }
 
 if ($failedMutations -gt 0) { "RESULT FAIL ($failedMutations)"; exit 1 }
-"RESULT PASS (12 mutations red, baseline green)"
+"RESULT PASS (16 mutations red, baseline green)"
 exit 0
