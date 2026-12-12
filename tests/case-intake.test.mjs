@@ -142,7 +142,7 @@ test('用例入库：同名空壳会原地升级成可执行，不再追加重�
 test('用例入库：重名的跳过但不重复写入', async () => {
   const store = fakeStore({ testing: testing({}) }, [{ id: 't-1', title: '卡片', cases: [{ id: 'c-old', title: '已有用例', result: 'pending' }], updates: 0, updatedAt: 0 }])
   const result = await addAssertedCases(store, 't-1', [
-    { title: '已有用例', method: 'GET', path: 'http://127.0.0.1:1/x', expectStatus: 200 },
+    { title: '已有用例', method: 'GET', path: 'http://127.0.0.1:1/x', expectStatus: 200, allowFixedPort: true },
   ])
   assert.equal(result.added, 0)
   assert.equal(result.skipped, 1)
@@ -167,7 +167,7 @@ test('用例入库：写进 state 的形状 = 从磁盘重新加载后的形状�
   const { sanitizeCase } = await import('../src/host/domain.js')
   const store = fakeStore({ testing: testing({}) })
   await addAssertedCases(store, 't-1', [
-    { title: '形状一致', method: 'GET', path: 'http://127.0.0.1:1/x', expectStatus: 200, expectContains: 'ok' },
+    { title: '形状一致', method: 'GET', path: 'http://127.0.0.1:1/x', expectStatus: 200, expectContains: 'ok', allowFixedPort: true },
   ])
   const saved = store.state.tasks[0].cases[0]
   const reloaded = sanitizeCase(JSON.parse(JSON.stringify(saved)), 0)

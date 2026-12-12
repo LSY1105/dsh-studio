@@ -61,6 +61,8 @@ import { publicDocsConfig } from './src/host/doc-sink.js'
 import { writeDocsConfig } from './src/host/docs-config.js'
 import { exitGateSummary } from './src/host/dashboard.js'
 import { bugSla } from './src/host/sla.js'
+import { legacyEnvFailureProbe, shouldSkipEnvBug } from './src/host/case-url.js'
+import { noteOriginFromRequest } from './src/host/test-env-origin.js'
 import { addAssertedCases, addDraftCases, autoVerifyCoding, buildDashboard, codingVerifyLine, commentTask, configureExecutor, larkJson, ensureReqFolder, larkCliReady, invalidateLarkProbe, larkProbeCache, mutateReqDoc, probeEnv, pullFeishuDoc, requirementGate, requirementMatrix, requirementProgress, requirementRollup, runCommand, runSuite, runTaskCases, saveRequirement, syncArtifact, syncRequirementArtifacts, taskExitGate, updateTask, verifyCodingRecord } from './src/host/executor.js'
 import { configureAuthRoutes, handleAuthRoute } from './src/host/routes/auth.js'
 import { configureExportRoutes, handleExportRoute } from './src/host/routes/exports.js'
@@ -1372,16 +1374,6 @@ function task_status_of(patch) {
 }
 
 /**
- * 环境/连接类失败不该污染缺陷池：跑不起来 ≠ 实现有错。
- * 只认「连不上/超时/DNS/网关」这类信号；404 不在此列——路径写错往往就是真缺陷。
- */
-function isEnvFailure(text) {
-  const value = String(text ?? '')
-  if (value === '') return false
-  return /ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT|ESOCKETTIMEDOUT|socket hang up|getaddrinfo|connect ECONN|connection refused|Network Error|network error|timed out|timeout of \d+|502 Bad Gateway|504 Gateway|Bad Gateway|ENV_UNAVAILABLE|连不上|连接被拒绝|不可达|服务未就绪|环境不可用|环境没起来|baseUrl 没配/i.test(value)
-}
-
-/**
  * 用例失败 → 自动开一张缺陷卡，挂同一个需求、同一个项目/迭代，父任务是这张测试卡。
  * 同一张卡的同一用例只会开一次；重新标失败只是更新证据。
  */
@@ -1401,10 +1393,12 @@ async function autoBugFromCase(store, task, item, by) {
     return { bug: existing, created: false }
   }
   const evidence = [item.note, item.actual, item.error].map(value => String(value ?? '')).filter(value => value !== '').join(' · ')
-  if (isEnvFailure(evidence)) {
+  // p4：结构化 kind（网络/鉴权）优先判环境性红；auth 仅 autoLocal 跳过，真鉴权回归照常开缺陷。
+  if (shouldSkipEnvBug(item, legacyEnvFailureProbe)) {
+    const kind = item?.lastRun?.kind ? `失败类型：${item.lastRun.kind}${item.lastRun.autoLocal === true ? '（autoLocal）' : ''}` : ''
     await commentTask(store, task.id, [
-      `用例「${item.title}」判为失败，但失败信息像是环境/连接问题，按规则**不开缺陷**（先修环境再复跑）。`,
-      evidence === '' ? '' : `证据：${evidence}`,
+      `用例「${item.title}」判为失败，但失败信息像是环境/连接或鉴权问题，按规则**不开缺陷**（先对齐运行时端口/鉴权再复跑）。`,
+      evidence === '' ? '' : `证据：${evidence}`, kind,
     ].filter(Boolean).join('\n'), by, 'agent')
     return { bug: null, created: false, skipped: 'env' }
   }
@@ -2294,6 +2288,7 @@ function registerRoutes(webCtx, store, ctx, getDispatcher = () => undefined) {
   }
   const handler = async (req, res) => {
     await store.ready
+    noteOriginFromRequest(req) // p4：记下运行时 origin，供 autoLocal 只读复用（带端口才认）
     const url = new URL(req.url ?? '/', 'http://studio.local')
     const route = url.pathname.replace(/^\/studio-api/, '') || '/'
     const method = (req.method ?? 'GET').toUpperCase()
