@@ -74,24 +74,16 @@ export function findThreadCard(env, cards = []) {
  *   ① threadKey 命中已有卡 → 挂那条卡所在需求；
  *   ② 信封显式带 requirementId/pointId → 直接挂；
  *   ③ 判不出 → 不挂需求，必须挂 project 并标「待归需求」，绝不猜需求。
- * ctx.threadCard 是 comment 族沿用的那张既有卡 —— 它自己挂的需求也是一级依据。
+ * ctx.threadCard 是 comment 族沿用的那张既有卡 —— 它自己挂的需求也是一级依据，
+ * 而且**排在 threadIndex 之前**（架构评审 MUST-8）：被复用卡才是归属的权威，
+ * 否则索引把同一 thread 指向另一张卡时，输出会出现 cardId=t-main 却
+ * requirementId=req-OTHER 的自相矛盾；两者不是同一张卡时显式失败，不猜。
  */
 export function attributeRequirement(env, ctx = {}) {
   const threadIndex = ctx.threadIndex ?? {}
   const threadKeys = env?.threadKeys ?? (env?.threadKey ? [env.threadKey] : [])
-  for (const threadKey of threadKeys) {
-    const hit = threadIndex[threadKey]
-    if (hit && hit.requirementId) {
-      return {
-        level: 'thread',
-        requirementId: hit.requirementId,
-        pointId: hit.pointId ?? null,
-        cardId: hit.cardId ?? null,
-        pendingRequirement: false,
-        reason: 'threadKey 命中已有卡：挂该卡所在需求'
-      }
-    }
-  }
+  // comment 族沿用的那张既有卡是归属的**权威**（定稿稿 §2.5 ①）：
+  // 它自己挂的需求先判，排在 threadIndex 之前（架构评审 MUST-8）。
   const threadCard = ctx.threadCard ?? null
   if (threadCard?.requirementId) {
     return {
@@ -101,6 +93,28 @@ export function attributeRequirement(env, ctx = {}) {
       cardId: cardIdOf(threadCard),
       pendingRequirement: false,
       reason: 'thread 所在卡已挂需求：沿用该卡的需求归属'
+    }
+  }
+  for (const threadKey of threadKeys) {
+    const hit = threadIndex[threadKey]
+    if (hit && hit.requirementId) {
+      // 被复用的卡与索引指向的卡不是同一张 → 归属会自相矛盾（架构评审 MUST-8）：
+      // 显式失败，不猜。
+      const reusedCardId = cardIdOf(threadCard)
+      if (reusedCardId && hit.cardId && hit.cardId !== reusedCardId) {
+        throw new Error(
+          '需求归属自相矛盾：被复用的卡 ' + reusedCardId +
+          ' 与 thread 索引指向的卡 ' + hit.cardId + ' 不是同一张，不产出归属'
+        )
+      }
+      return {
+        level: 'thread',
+        requirementId: hit.requirementId,
+        pointId: hit.pointId ?? null,
+        cardId: hit.cardId ?? null,
+        pendingRequirement: false,
+        reason: 'threadKey 命中已有卡：挂该卡所在需求'
+      }
     }
   }
   if (env?.requirementId) {
@@ -183,9 +197,13 @@ export function planCard({ env, cards = [], threadIndex = {} }) {
       requirementId: requirement.requirementId,
       pointId: requirement.pointId,
       pendingRequirement: requirement.pendingRequirement,
-      project: env.project ?? (reuse ? (existing.project ?? null) : null),
+      // 项目归属以被复用卡为准（架构评审 MUST-8）：评论信封带的 project 不许改写主帖卡。
+      project: reuse ? (existing.project ?? null) : (env.project ?? null),
       // 幂等键：新建时是本信封的主键；沿用既有卡时保持既有卡的键不变。
-      eventKey: reuse ? (cardKeyOf(existing) ?? fingerprint.dedupKey) : fingerprint.dedupKey,
+      // 既有卡没有键就留空，**绝不把评论自己的主键盖上去**（架构评审 MUST-7）：
+      // eventKey 是 C2 的幂等键，盖上去会让主帖后续事件找不到这张卡 → 重复建卡。
+      // 评论自身的键走 card.lastEnvelopeRef（SHOULD-2）。
+      eventKey: reuse ? cardKeyOf(existing) : fingerprint.dedupKey,
       envelopeRef: env.eventId,
       // 最近一次信封引用：comment 复用时 C2 拿它做重复投递的幂等去重键（SHOULD-2）。
       lastEnvelopeRef: env.eventId,

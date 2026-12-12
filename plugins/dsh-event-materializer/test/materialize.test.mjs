@@ -233,3 +233,94 @@ test('MUST-5②：既有卡缺字段才回落推导值；非 comment 族的同�
   assert.equal(merged.card.severity, 'p2', '非 comment 族：新信封的严重级照旧生效')
   assert.equal(merged.card.title, scheduleEnv.title, '非 comment 族：标题照旧取本信封')
 })
+
+// —— 架构评审 MUST-7：复用分支不得把评论的主键盖到主帖卡的 eventKey 上 ——
+// 根因：既有卡没有 eventKey/dedupKey（Studio 旧建卡路径）时，复用分支回落成评论自己的主键；
+// 后果：eventKey 是 C2 的幂等键，主帖后续事件再也找不到这张卡 → 重复建卡（违反 U1）。
+test('MUST-7①：既有卡没有 eventKey 时，复用分支保持为空（不得盖成评论自己的主键）', () => {
+  const env = sanitizeEnvelope({
+    ...SAMPLE,
+    cause: 'comment',
+    sourceRef: 'https://github.com/owner/repo/issues/42#1'
+  })
+  const existing = {
+    cardId: 't-main',
+    threadKey: 'github:owner/repo#42',
+    title: '主帖标题：登录接口 500',
+    type: 'bug',
+    severity: 'p1',
+    column: 'dev_ready',
+    role: 'dev',
+    requirementId: 'req-1',
+    pointId: 'p1',
+    project: 'superagent',
+    occurrences: 1
+  }
+  const plan = planCard({ env, cards: [existing] })
+  assert.equal(plan.card.eventKey, null, '既有卡没有键就留空，不猜不补')
+  assert.notEqual(plan.card.eventKey, plan.fingerprint.dedupKey, '绝不能把评论自己的主键盖到主帖卡上')
+  assert.equal(plan.card.lastEnvelopeRef, env.eventId, '评论自身的键走 lastEnvelopeRef')
+})
+
+// —— 架构评审 MUST-8：复用分支的 project 与需求归属必须以被复用卡为准 ——
+// 根因：4 个内容字段沿用了，3 个身份字段仍取评论信封/threadIndex，同一函数内两套口径。
+test('MUST-8①：评论信封带别的 project 时，不得改写被复用卡的项目归属', () => {
+  const env = sanitizeEnvelope({
+    ...SAMPLE,
+    cause: 'comment',
+    project: 'OTHER-PROJECT',
+    sourceRef: 'https://github.com/owner/repo/issues/42#1'
+  })
+  const existing = {
+    cardId: 't-main',
+    threadKey: 'github:owner/repo#42',
+    title: '主帖标题：登录接口 500',
+    type: 'bug',
+    severity: 'p1',
+    column: 'dev_ready',
+    role: 'dev',
+    requirementId: 'req-1',
+    pointId: 'p1',
+    project: 'superagent',
+    occurrences: 1
+  }
+  const plan = planCard({ env, cards: [existing] })
+  assert.equal(plan.card.project, 'superagent', '项目归属以被复用卡为准，评论不许改写')
+  assert.notEqual(plan.card.project, 'OTHER-PROJECT', '评论信封的项目不许盖到主帖卡上')
+})
+
+test('MUST-8②：thread 索引与被复用卡不一致时，需求归属仍以被复用卡为准', () => {
+  const env = sanitizeEnvelope({
+    ...SAMPLE,
+    cause: 'comment',
+    sourceRef: 'https://github.com/owner/repo/issues/42#1'
+  })
+  const existing = {
+    cardId: 't-main',
+    threadKey: 'github:owner/repo#42',
+    title: '主帖标题：登录接口 500',
+    type: 'bug',
+    severity: 'p1',
+    column: 'dev_ready',
+    role: 'dev',
+    requirementId: 'req-1',
+    pointId: 'p1',
+    project: 'superagent',
+    occurrences: 1
+  }
+  const threadIndex = {
+    'github:owner/repo#42': { requirementId: 'req-OTHER', pointId: 'p9', cardId: 't-OTHER' }
+  }
+  const plan = planCard({ env, cards: [existing], threadIndex })
+  assert.equal(plan.card.cardId, 't-main')
+  assert.equal(plan.card.requirementId, 'req-1', '归属以被复用卡为准，不许被索引改写')
+  assert.notEqual(plan.card.requirementId, 'req-OTHER', '不能出现 cardId 与 requirementId 指向不同对象')
+
+  // 被复用卡自己没有需求，而索引指向另一张卡 → 归属会自相矛盾，显式失败（不猜）
+  const bare = { ...existing, requirementId: undefined, pointId: undefined }
+  assert.throws(
+    () => planCard({ env, cards: [bare], threadIndex }),
+    /矛盾/,
+    '索引指向另一张卡时必须显式失败，不产出自相矛盾的归属'
+  )
+})

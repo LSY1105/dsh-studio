@@ -135,6 +135,30 @@ $mutations = @(
     from = "  if (typeof topJob === 'string' && topJob) return topJob"
     to   = "  if (typeof topJob === 'string') return topJob"
     tests = @('test/dedup.test.mjs')
+  },
+  @{
+    id   = 'M17-MUST7'
+    desc = 'comment key overwrites the reused card eventKey again (breaks MUST-7: the reused card key must stay untouched)'
+    file = 'src/materialize.js'
+    from = 'eventKey: reuse ? cardKeyOf(existing) : fingerprint.dedupKey,'
+    to   = 'eventKey: reuse ? (cardKeyOf(existing) ?? fingerprint.dedupKey) : fingerprint.dedupKey,'
+    tests = @('test/materialize.test.mjs')
+  },
+  @{
+    id   = 'M18-MUST8'
+    desc = 'envelope project wins over the reused card project (breaks MUST-8: a comment must not rewrite the card project)'
+    file = 'src/materialize.js'
+    from = 'project: reuse ? (existing.project ?? null) : (env.project ?? null),'
+    to   = 'project: env.project ?? (reuse ? (existing.project ?? null) : null),'
+    tests = @('test/materialize.test.mjs')
+  },
+  @{
+    id   = 'M19-MUST8'
+    desc = 'thread card branch disabled so the thread index wins (breaks MUST-8: the reused card is the attribution authority)'
+    file = 'src/materialize.js'
+    from = '  if (threadCard?.requirementId) {'
+    to   = '  if (false && threadCard?.requirementId) {'
+    tests = @('test/materialize.test.mjs')
   }
 )
 
@@ -179,5 +203,5 @@ $baseFail = ([regex]::Match($out, '(?m)^# fail (\d+)\s*$')).Groups[1].Value
 if ($baseCode -ne 0 -or [int]$baseFail -ne 0) { $failedMutations += 1 }
 
 if ($failedMutations -gt 0) { "RESULT FAIL ($failedMutations)"; exit 1 }
-"RESULT PASS (16 mutations red, baseline green)"
+"RESULT PASS (19 mutations red, baseline green)"
 exit 0

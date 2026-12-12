@@ -46,6 +46,8 @@ const plan = planCard({ env, cards: [] })    // 去重后的建卡计划（纯�
 - **severity 缺省 p2**；schedule 失败 p2，**探针类恒 p3**（探针自带 severity 也不升级）。
 - **comment 复用＝逐字段沿用既有卡**（MUST-5）：复用分支的 `title` / `type` / `severity` / `payloadDigest` / `windowBucket` 一律取既有卡（缺字段才回落），`contentRefresh` **恒 false**（评论不重写主帖正文），新严重级只进 `merge.proposedSeverity`。
 - **空串不遮蔽 payload 回落**（MUST-6）：`errorCodeOf` / `jobKeyOf` 只认非空字符串、跳过 `''` ⇒ 原始信封算出的主键 ≡ `sanitizeEnvelope` 后的 `dedupKey`。
+- **复用不盖幂等键**（MUST-7）：comment 复用既有卡时 `card.eventKey` **保持既有卡的键不变**（既有卡没带键就留空，绝不把评论自己的主键盖上去）；评论自身的键走 `card.lastEnvelopeRef`。盖掉的后果是主帖后续事件找不到这张卡 → 重复建卡（违反 p7 a2 U1）。
+- **复用以被复用卡为准**（MUST-8）：comment 复用分支的 `project` 与需求归属都取**被复用卡**的值，不许被评论信封的 `project`／thread 索引改写；两者指向不同卡时显式失败（不猜归属）。
 - **C1 判不了的四件事留给 C2**（SHOULD-2～5，详见 `docs/field-mapping.md` §6.1）：comment 重复投递按 `eventId` 幂等、调用方自带 `dedupKey` 一律重算不透传、复用时按 `cardId` 更新（`column` 可能为 null）、长度上限与截断归 C2（截断不得回写 `payloadDigest`）。
 
 ## 自测
@@ -55,7 +57,7 @@ cd plugins/dsh-event-materializer
 npm test          # node --test，4 个测试文件（dedup / envelope / materialize / mapping）
 ```
 
-覆盖：U1 去重只 1 张卡、U2 合并不刷正文、U3 cause→落列/角色、U4 需求归属三级、架构评审两轮返工的 MUST-1～MUST-6 ＋ SHOULD-1，以及映射表自洽、插件独立性扫描（当前 43 条）。每条主口径都配一条负控。
+覆盖：U1 去重只 1 张卡、U2 合并不刷正文、U3 cause→落列/角色、U4 需求归属三级、架构评审三轮返工的 MUST-1～MUST-8 ＋ SHOULD-1，以及映射表自洽、插件独立性扫描（当前 46 条）。每条主口径都配一条负控。
 
 ### 负控复核（变异验证）
 
@@ -66,7 +68,7 @@ cd plugins/dsh-event-materializer
 powershell -NoProfile -File test/negative-control.ps1
 ```
 
-十六个变异各自破坏一条已拍板的口径（桶混进主键 / 正文永远刷新 / cause 落列写死 / 判不出也猜需求 / comment 找错卡 / 去掉 fail closed / 主键求值提前 / 错误码不折进信封 / 找卡不认 eventKey / 判同卡不认 eventKey / 探针不封顶 / 错误码丢掉 payload 回落 / 复用分支 title 改回取本信封 / comment 的 contentRefresh 恒 true / errorCodeOf 改回 `??` / jobKeyOf 改回 `??`），任何一个不红就说明对应测试没有辨别力。脚本 ASCII-only：Windows PowerShell 5.1 会把无 BOM 的 UTF-8 当 ANSI 读。
+十九个变异各自破坏一条已拍板的口径（桶混进主键 / 正文永远刷新 / cause 落列写死 / 判不出也猜需求 / comment 找错卡 / 去掉 fail closed / 主键求值提前 / 错误码不折进信封 / 找卡不认 eventKey / 判同卡不认 eventKey / 探针不封顶 / 错误码丢掉 payload 回落 / 复用分支 title 改回取本信封 / comment 的 contentRefresh 恒 true / errorCodeOf 改回 `??` / jobKeyOf 改回 `??`）， / 复用分支把评论主键盖回 eventKey / 复用分支 project 改回信封优先 / 需求归属改回 threadIndex 优先任何一个不红就说明对应测试没有辨别力。脚本 ASCII-only：Windows PowerShell 5.1 会把无 BOM 的 UTF-8 当 ANSI 读。
 
 ## 已知遗留
 

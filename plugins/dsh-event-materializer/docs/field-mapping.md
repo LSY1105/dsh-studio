@@ -49,6 +49,8 @@
 9. **comment 复用＝逐字段沿用既有卡，不是用评论改写它**（架构评审 round2 / MUST-5）：复用分支返回的 `card` 的 `title` / `type` / `severity` / `payloadDigest` / `windowBucket` 一律取既有卡（既有卡缺哪个字段才回落推导值）；`mergeIntoThreadCard` 的 `contentRefresh` 对 comment 族**恒 false**（评论正文不重写主帖正文）；新算出的严重级只放 `merge.proposedSeverity` 供 C2 决定是否升级，**不直接覆盖既有卡**；`card.lastEnvelopeRef = env.eventId` 留最近一次信封引用。**非 comment 族的同键合并不受此条约束**（那条路径用新信封刷新 title/payloadDigest 是预期行为）。
 10. **错误码/作业键的取值语义与 `firstString` 一致：只认非空字符串、跳过 `''`**（架构评审 round2 / MUST-6）：`errorCodeOf` / `jobKeyOf` 逐个候选「非空字符串才取值」，**空串不再遮蔽 payload 回落** ⇒ 原始信封（生产者最常见的 `lastErrorCode: ''` / `jobId: ''` 形状）算出的主键 ≡ `sanitizeEnvelope` 后的 `dedupKey`。`isProbeEvent` 读错误码也统一走 `errorCodeOf(env)`。
 
+11. **复用不得盖掉幂等键**（架构评审 round3 / MUST-7）：comment 复用既有卡时，`card.eventKey` **保持既有卡的键不变**（既有卡没带 `eventKey`/`dedupKey` 就留空，绝不拿评论自己的主键去补）；评论自身的键走 `card.lastEnvelopeRef`。`eventKey` 是 C2 的幂等键（定稿稿 §2.5）⇒ 一旦被盖成评论主键，主帖的后续事件就找不到这张卡 ⇒ 重复建卡，违反 p7 a2 U1「同键只 1 张卡」。
+12. **复用分支的归属以被复用卡为准**（架构评审 round3 / MUST-8）：① `card.project` 取 `existing.project`（既有卡没有就留空），评论信封自带的 `project` 不许改写主帖卡归属（`project` 没有 `proposedSeverity` 那样的建议通道）；② 需求归属判定里 **`threadCard`（被复用的卡）排在 `threadIndex` 之前**——被复用的卡才是归属权威，thread 索引只是线索；两者指向不同卡时**显式失败**（`cardId='t-main'` 却 `requirementId='req-OTHER'` 这种自相矛盾不产出）。非 reuse 族 `ctx.threadCard` 恒为 null ⇒ 这两条对其它族零影响。
 ## 3. cause → 落列与角色（v2 §2.4）
 
 | cause | 落列 | 承接角色 | 说明 |
@@ -70,6 +72,8 @@
 - **空串不许遮蔽 payload 回落**（MUST-6）：`errorCodeOf` / `jobKeyOf` 与 `firstString` 同语义——只认非空字符串、跳过 `''`。所以「顶层 `lastErrorCode: ''` + payload 带 errorCode」「顶层 `jobId: ''` + payload 带 job」「压根不写顶层字段」三种写法算出**同一个主键**，且与 `sanitizeEnvelope` 后的 `dedupKey` 一致（生产者把字段初始化成 `''` 是最常见形状，这条不成立就会幂等 miss → 重复建卡）。
 - **与 Studio 卡的键对齐**（MUST-4）：Studio 建的卡带的是 **`eventKey`**，不是 `dedupKey`。插件侧统一用 `cardKeyOf(card) = card?.eventKey ?? card?.dedupKey ?? null` 取键：`planCard` 找既有卡用 `cardKeyOf(card)`，`planMerge` 判「同卡」同样用 `cardKeyOf(card)`。只有 Studio 卡**带** `eventKey`（或 `dedupKey`）时才可能合并成功。
 
+- **复用不盖幂等键**（MUST-7）：comment 复用分支 `card.eventKey = cardKeyOf(existing)`，**没有键就是 null，不猜不补**；评论自身的键走 `card.lastEnvelopeRef`（C2 判 comment 幂等只能用 `lastEnvelopeRef`，不能用 `eventKey`）。
+- **复用分支的归属以被复用卡为准**（MUST-8）：`card.project = reuse ? (existing.project ?? null) : (env.project ?? null)`；需求归属判定中 `threadCard` 优先于 `threadIndex`，两者指向不同卡时 fail closed。
 ## 5. 用例对照（a2 验收条件）
 
 | 验收条件 | 用例 | 文件 |
@@ -90,6 +94,8 @@
 
 每条主口径都配一条负控（断言层面的负控），负控**是否有辨别力**再用变异验证单独证明，见 §7。
 
+| MUST-7 复用不得盖掉幂等键 | 既有卡无 `eventKey`/`dedupKey` ⇒ `card.eventKey` 为 null 且 ≠ 评论主键；`card.lastEnvelopeRef`＝本信封 eventId | `test/materialize.test.mjs`（MUST-7①） |
+| MUST-8 复用分支归属以被复用卡为准 | 评论信封带别的 `project` ⇒ 主帖卡 `project` 不变；thread 索引指向别的卡 ⇒ 归属仍取被复用卡的 `requirementId`，冲突时显式失败 | `test/materialize.test.mjs`（MUST-8①②） |
 ## 6. C1 阶段的取舍与留给 C2 的
 
 - **卡 type 是 C1 推定**：设计稿未明写。取 schedule→`bug`、其余→`requirement`；C2 建卡前可改（改的是 `cardTypeFor`，不涉及映射表）。
@@ -108,6 +114,8 @@ C1 只产出**纯函数**与**去重计划**；下面四条 C1 判不了、也�
 | SHOULD-3 | **调用方自带 `dedupKey` 被静默重算** | `sanitizeEnvelope` 无条件 `envelope.dedupKey = contentHash(envelope)`；而 `fingerprintOf` 仍是 `env?.dedupKey ?? contentHash(env)` ⇒「sanitize 后重算、原始信封透传」两套行为并存 | **口径写死：调用方自带 `dedupKey` 一律重算、不透传**（`src/envelope.js` 里 `envelope.dedupKey = contentHash(envelope)`）。C2 若要认调用方的键，必须自己重算同一份内容哈希，不得直接采信 `env.dedupKey`；跨进程对账按同一算法重算 |
 | SHOULD-4 | **comment 复用可能返回 `column=null`** | 既有卡没有 `column` 字段时，reuse 分支的 `card.column` 就是 `null`（`action` 仍是 `merge`） | **C2 只能按 `cardId` 更新既有卡**，不得把 `column=null` 当成「建卡列」去建新卡；`column` 缺失时按 C2 自己的列映射兜底，并建议 C2 在卡上补 `columnSource:'existing'|'route'` 标来源 |
 | SHOULD-5 | **没有长度上限** | 20 万字符的 `title`/`payload` 原样通过（C1 不截断是对的：截断会改内容哈希） | **长度上限与截断归 C2**：C2 落库/展示时截断（截断只影响展示层，**不得回写 `payloadDigest`**，否则幂等主键会漂）；信封与 payloadDigest 保持原样 |
+
+> **MUST-7 补充（SHOULD-2 相关）**：comment 的幂等键**只能取 `card.lastEnvelopeRef`**（本信封 `eventId`），**不得用 `card.eventKey`**——`eventKey` 在复用分支保持既有卡的键不变，语义是「这张卡对应哪个事件主键」，不是「这条评论的键」。
 
 > 另有 SHOULD-6（定稿稿 §2.3 的 severity 原文与裁定 P-3 不同步）属产品侧文档口径，不在 C1 返工范围，已 @产品经理 补写。
 
@@ -133,6 +141,9 @@ C1 只产出**纯函数**与**去重计划**；下面四条 C1 判不了、也�
 | M14-MUST5 | comment 族的 `contentRefresh` 改成恒 true | MUST-5「comment 复用恒不刷正文」 | **红**（exit=1，fail=1） |
 | M15-MUST6 | `errorCodeOf` 改回 `??` 判空（顶层空串遮蔽回落） | MUST-6「空串不遮蔽 payload 回落」 | **红**（exit=1，fail=1） |
 | M16-MUST6 | `jobKeyOf` 改回 `??` 判空 | MUST-6「原始信封与 sanitize 后同键」 | **红**（exit=1，fail=1） |
+| M17-MUST7 | 复用分支的 `eventKey` 改回 `?? fingerprint.dedupKey`（把评论主键盖到主帖卡上） | MUST-7「复用不得盖掉幂等键」 | **红**（exit=1，fail=1） |
+| M18-MUST8 | 复用分支的 `project` 改回「信封优先」 | MUST-8「项目归属以被复用卡为准」 | **红**（exit=1，fail=1） |
+| M19-MUST8 | 需求归属判定改回 `threadIndex` 优先于 `threadCard` | MUST-8「归属以被复用卡为准」 | **红**（exit=1，fail=2） |
 
 十六次变异后源码均**逐字节还原**（`restored=True`），还原后全量复跑 `# pass 43 / # fail 0 / exit 0`。复跑命令：
 
@@ -194,3 +205,32 @@ RESULT PASS (16 mutations red, baseline green)
 ```
 
 首轮 39 条 ＋ 本轮 4 条主测（MUST-5①②、MUST-6①②）＝ 43 条；新增 4 条变异 M13–M16 见 §7。
+
+## 11. 架构评审 round 3 返工记录（2026-12-13）
+
+第三轮架构复评（对 commit `843c093`）结论仍是 **changes_requested**：MUST-5 / MUST-6 **已通过，未重做**；p2 零依赖**不阻塞**；本轮只剩 **MUST-7 / MUST-8** 两条（未勾清单 c13-6ced / c14-bc88）。本轮**只改两处文件**（`src/materialize.js` ＋ 两个测试文件）＋ 本文档，**不动** 19 字段信封结构、不动映射表 19 行、不动非 comment 族的同键合并语义、不碰 dsh-studio 既有代码：
+
+| 编号 | 评审意见 | 本轮修复 | 落点 |
+|---|---|---|---|
+| MUST-7 | comment 复用分支把评论自己的主键盖到主帖卡的 `eventKey` 上 ⇒ 主帖后续事件找不到这张卡 ⇒ 重复建卡（违反 p7 a2 U1） | 复用分支的 `eventKey` 改为**保持既有卡的键不变**（`cardKeyOf(existing)`，没有键就是 null，**不猜不补**）；评论自身的键走 `card.lastEnvelopeRef` | `src/materialize.js`（MUST-7）＋ `test/materialize.test.mjs`（MUST-7①） |
+| MUST-8 | ① 复用分支的 `project` 取信封的值，改写主帖卡归属；② 需求归属判定里 `threadIndex` 优先于被复用的卡，产出 `cardId='t-main'` 却 `requirementId='req-OTHER'` 的自相矛盾 | ① `project` 改为**以被复用卡为准**（`reuse ? (existing.project ?? null) : (env.project ?? null)`）；② 需求归属判定把 **`threadCard` 提到 `threadIndex` 之前**，两者指向不同卡时 **fail closed**（显式抛错，不猜归属） | `src/materialize.js`（MUST-8①②）＋ `test/materialize.test.mjs`（MUST-8①②） |
+
+新增 3 条主测（MUST-7①、MUST-8①、MUST-8②）＋ 3 条变异负控（M17/M18/M19，见 §7）。MUST-8 的两处按评审给的「或」方案**两者都做**：排序为主（被复用的卡才是归属权威）＋ 一致性校验 fail closed。
+
+证据（2026-12-13 实跑，原文数字）：
+
+```
+node --test test/dedup.test.mjs test/envelope.test.mjs test/materialize.test.mjs test/mapping.test.mjs
+# tests 46
+# pass 46
+# fail 0
+
+powershell -NoProfile -ExecutionPolicy Bypass -File test/negative-control.ps1
+... M1–M19 全部 RED-OK | restored=True
+RESTORE-BASELINE exit=0 pass=46 fail=0
+RESULT PASS (19 mutations red, baseline green)
+```
+
+dsh-studio 侧回归的归因：共享工作树里 `node --test tests/repo.test.mjs` 报 **81 tests / 77 pass / 4 fail**，失败的 4 条（domain 层位置、2000 行棘轮、AGENTS.md 模块清单、`index.js` 可 import）全部指向**同工作树里 p5 watchdog 卡尚未提交的改动**（`index.js` / `src/host/*` / 新增 watchdog 模块未登记进 AGENTS.md），与本卡插件改动无关。取证：干净基线 worktree（`843c093`）→ `# tests 81 / # pass 81 / # fail 0`；把本卡插件 diff apply 到该基线后仍 `# pass 81 / # fail 0` ⇒ **插件改动不回归 dsh-studio**。
+
+首轮 39 条 ＋ round2 4 条（MUST-5①②、MUST-6①②）＋ 本轮 3 条（MUST-7①、MUST-8①②）＝ **46 条**；变异由 16 条增至 **19 条**（M17–M19 见 §7）。
