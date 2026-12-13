@@ -16,7 +16,7 @@ import { planDispatch } from './dispatch-order.js'
 import { emitEvent } from './events.js'
 import { runAutoComplete } from './auto-accept.js'
 import { loadTeamMemory, teamMemoryBlock } from './team-memory.js'
-import { STUDIO_WORKSPACE_TITLE, dispatchDirFor, projectContext, workspaceAttachPlan } from './dispatch-cwd.js'
+import { STUDIO_WORKSPACE_TITLE, dispatchDirFor, projectContext, workspaceAttachPlan } from './dispatch-cwd.js'; import { scanWatchdog } from './watchdog-run.js'
 import { mkdir, readdir, rename, stat } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -859,9 +859,9 @@ export class Dispatcher {
     this.lastTickAt = Date.now()
     // 多实例部署时同一张卡只能被一个进程派出去：抢不到租约就跳过这一轮。
     if (!claimDispatchLock(this.store)) return
-    await this.escalateOverdue()
-    let state = this.store.snapshot()
+    await this.escalateOverdue(); let state = this.store.snapshot()
     if ((await runAutoComplete(this, state, host.taskExitGate)) > 0) state = this.store.snapshot() // 自动验收：准出全绿就收口
+    await scanWatchdog(this.store, { isLive: id => this.hasLiveSession(id), notify: text => (typeof host.feishuBroadcast === 'function' ? host.feishuBroadcast(this.store.snapshot().config, text).catch(() => undefined) : Promise.resolve()) }).catch(() => {}) /* 看门狗巡检：按设计稿 §3 放在 runAutoComplete 之后、planDispatch 之前（先把死绑定标 stale，下一轮再回落 ROUTER）。 */
     const cfg = state.config.agents
     if (!cfg.enabled) return
     // 卡被删掉后，替它跑着的槽位要自己收回来，否则并发名额会被幽灵会话占死。

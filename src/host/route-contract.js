@@ -45,6 +45,7 @@ declareRoute('/agents/run', ['id', 'expert', 'instruction'])
 declareRoute('/agents/chat', ['expert', 'team', 'member', 'topic', 'instruction', 'workdir'])
 declareRoute('/agents/stop', ['id', 'expert', 'sessionId', 'by'])
 declareRoute('/mention', ['taskId', 'kind', 'id', 'instruction'])
+declareRoute('/watchdog/scan', ['by', 'force'])
 
 /** 诊断用：当前登记了哪些路由。 */
 export function declaredRoutes() {

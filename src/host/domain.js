@@ -27,7 +27,7 @@ import { sanitizePrices } from './usage.js'
 import { sanitizeGitlabFacts } from './gitlab-facts.js'
 import { sanitizeWebhooks } from './webhooks.js'
 import { sanitizeCaseShell } from './shell-case.js'
-import { sanitizeCaseBrowser } from './browser-runner.js'
+import { sanitizeCaseBrowser } from './browser-runner.js'; import { sanitizeWatchdog } from './watchdog.js'; export { sanitizeWatchdog }
 import { LIMIT_DEFAULTS, sanitizeLimits } from './limits.js'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -202,7 +202,7 @@ export function defaultConfig() {
     /** 数量上限：以前是硬编码在路由里的 60/60/40，超了静默丢。 */
     limits: { ...LIMIT_DEFAULTS },
     /** 设计评审闸门：打开后，卡进 columns 里的列之前设计必须 approved。**默认开**（显式 enabled:false 才关）。 */
-    design: { enabled: true, columns: ['dev'] },
+    design: { enabled: true, columns: ['dev'] }, watchdog: sanitizeWatchdog(),
     /** 代码评审闸门：进 columns（默认「待测试」）之前 coding.review 必须 approved。**默认开**。 */
     reviewGate: { enabled: true, columns: ['test'] },
     /**
@@ -443,7 +443,7 @@ export function mergeConfig(saved) {
     releaseRules: mergeSection(base.releaseRules, saved.releaseRules),
     ldap: sanitizeLdap(saved.ldap),
     localAuth: sanitizeLocalAuth(saved.localAuth),
-    users: sanitizeUsers(saved.users),
+    users: sanitizeUsers(saved.users), watchdog: sanitizeWatchdog(saved.watchdog),
   }
 }
 

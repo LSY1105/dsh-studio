@@ -1,6 +1,6 @@
 import { ISOLATION_MODES, SANDBOX_MODES } from '../domain.js'
 import { effectiveSandbox, sanitizeEscalation } from '../escalation.js'
-import { rejectUnknownFields } from '../route-contract.js'
+import { rejectUnknownFields } from '../route-contract.js'; import { configureWatchdogRoutes, handleWatchdogRoute } from './watchdog.js'
 const INJECTED = ["compactSession","getDispatcher","publicState","readJsonBody","sendJson"]
 let host = {
   getDispatcher: () => undefined,
@@ -12,9 +12,11 @@ let host = {
 /** 派单运行态、策略与手动起停。宿主能力由 configureAgentsRoutes() 注入。 */
 export function configureAgentsRoutes(services) {
   host = { ...host, ...(services ?? {}) }
+  configureWatchdogRoutes({ getDispatcher: () => host.getDispatcher(), readJsonBody: (...args) => host.readJsonBody(...args), sendJson: (...args) => host.sendJson(...args) })
 }
 
 export async function handleAgentsRoute({ method, route, req, res, store, url }) {
+if (await handleWatchdogRoute({ method, route, req, res, store })) return true
 if (method === 'GET' && route === '/agents') {
   const dispatcher = host.getDispatcher()
   host.sendJson(res, 200, dispatcher === undefined

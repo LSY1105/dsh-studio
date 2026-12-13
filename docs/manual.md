@@ -462,6 +462,8 @@ curl -s -H "cookie: …" http://<host>:18080/studio-api/agents | jq .compaction
 | 把订阅的会话从工作区摘掉 | `POST /studio-api/workspace/detach` | 管理动作用 `tools/workspace-dedupe.mjs` 走 |
 | 核对自报的代码事实（自动采集） | `POST /studio-api/task/verify-coding {id}` | 与面板的「核对代码事实」不同：那条是**对账**（`/task/coding/verify`，人看报告），这条是**采集**（把 worktree 的 git 事实补成一条执行记录）。卡进「待评审」时平台会自动跑一次，所以没有按钮 |
 | 用例套件清单 | `GET /studio-api/suite/list` | 面板的套件区读的是 `/cases`（一次带 suites + counts）；这个接口留给脚本单独列套件 |
+| 看门狗手动巡检 | `POST /studio-api/watchdog/scan {by, force}` | 巡检本身挂在派单 tick 里自动跑；手动触发是给排障用的，默认 `enabled=false`（阈值待标定） |
+| 看门狗巡检账本 | `GET /studio-api/watchdog/ledger` | 账本是判定与介入的原始记录（seq 单调），面板暂不展示；「为什么这张卡被挂住了」先看它 |
 | 列出 / 删除工作区 | `GET /studio-api/workspace/list`、`POST /studio-api/workspace/delete` | 管理工作区用 `tools/workspace-dedupe.mjs`；面板不提供删除（删错会把整棵会话树挪走） |
 | 多维表格镜像 | 面板已有按钮（设置 → 飞书机器人）；接口 `POST /studio-api/feishu/mirror` | — |
 | 需求带进度的一览 | `GET /studio-api/requirements` | 面板用的是 `/state` 里的需求 + 抽屉里的矩阵；这个接口留给脚本 |
