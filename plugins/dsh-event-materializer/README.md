@@ -48,7 +48,7 @@ const plan = planCard({ env, cards: [] })    // 去重后的建卡计划（纯�
 - **空串不遮蔽 payload 回落**（MUST-6）：`errorCodeOf` / `jobKeyOf` 只认非空字符串、跳过 `''` ⇒ 原始信封算出的主键 ≡ `sanitizeEnvelope` 后的 `dedupKey`。
 - **复用不盖幂等键**（MUST-7）：comment 复用既有卡时 `card.eventKey` **保持既有卡的键不变**（既有卡没带键就留空，绝不把评论自己的主键盖上去）；评论自身的键走 `card.lastEnvelopeRef`。盖掉的后果是主帖后续事件找不到这张卡 → 重复建卡（违反 p7 a2 U1）。
 - **复用以被复用卡为准**（MUST-8）：comment 复用分支的 `project` 与需求归属都取**被复用卡**的值，不许被评论信封的 `project`／thread 索引改写；两者指向不同卡时显式失败（不猜归属）。
-- **C1 判不了的四件事留给 C2**（SHOULD-2～5，详见 `docs/field-mapping.md` §6.1）：comment 重复投递按 `eventId` 幂等、调用方自带 `dedupKey` 一律重算不透传、复用时按 `cardId` 更新（`column` 可能为 null）、长度上限与截断归 C2（截断不得回写 `payloadDigest`）。
+- **C1 判不了的四件事**（SHOULD-2～5，详见 `docs/field-mapping.md` §6.1）：调用方自带 `dedupKey` 一律重算不透传、复用时按 `cardId` 更新（`column` 可能为 null）、长度上限与截断归 C2（截断不得回写 `payloadDigest`）——这三条归 C2；**comment 重复投递幂等（`eventId`）已核实不由 C2 承担**（C2 的幂等键只有 `eventKey` 一把，无 `eventId`/`lastEnvelopeRef` 入口），执行方待架构师/产品裁定，见 `docs/field-mapping.md` §6.2。
 
 ## 自测
 

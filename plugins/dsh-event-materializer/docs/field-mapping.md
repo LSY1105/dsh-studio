@@ -106,18 +106,43 @@
 
 ### 6.1 C2 交接契约（SHOULD-2～SHOULD-5，架构评审 round2 要求落文档）
 
-C1 只产出**纯函数**与**去重计划**；下面四条 C1 判不了、也不猜，是 **C2（Studio 侧幂等建卡）必须接着做的口径**：
+C1 只产出**纯函数**与**去重计划**；下面四条 C1 判不了、也不猜。前三条是 **C2（Studio 侧幂等建卡）必须接着做的口径**；**SHOULD-2 的执行方已于 2026-12-13 更正为「不由 C2 承担」**（C2 幂等键只有 `eventKey` 一把），归属待架构师/产品裁定，见 §6.2：
 
 | 编号 | 问题 | C1 的现状 | C2 必须怎么做 |
 |---|---|---|---|
-| SHOULD-2 | **comment 重复投递不幂等**：同一条评论投递两次 ⇒ `occurrences` 1→2 | C1 刻意不比较 comment 的 eventId（卡上没有「已见 eventId 集合」），**判重做不到**，只保证**不新建卡** | **comment 族幂等由 C2 按 `eventId` 负责**：C2 侧记 `seenEnvelopeRefs`（或等价集合），命中即 `action='duplicate'` 且 `occurrences` **不增**；否则按 `occurrences` 记账会把评论数虚增。C1 的 `occurrences` 只能当「到达次数」读，不能当「唯一评论数」 |
+| SHOULD-2 | **comment 重复投递不幂等**：同一条评论投递两次 ⇒ `occurrences` 1→2 | C1 刻意不比较 comment 的 eventId（卡上没有「已见 eventId 集合」），**判重做不到**，只保证**不新建卡** | **≠ C2 做**（2026-12-13 已核实 C2 无此入口，见 §6.2）：C2 的幂等键**只有 `eventKey` 一把**，没有 `eventId` / `lastEnvelopeRef` 入口；且 MUST-7 修好后 comment 复用分支的 `card.eventKey` 刻意保持既有卡的键（无键即 `null`）⇒ **评论自身没有可用的幂等键**。执行方**待架构师/产品裁定**（(a) 归 C3 物化器 / (b) 给 C2 加第二把键 / (c) 明确不在本次范围，见 §6.2）。在此之前 C1 的产出不变：评论键走 `card.lastEnvelopeRef`，`occurrences` 只能当「到达次数」读，不能当「唯一评论数」 |
 | SHOULD-3 | **调用方自带 `dedupKey` 被静默重算** | `sanitizeEnvelope` 无条件 `envelope.dedupKey = contentHash(envelope)`；而 `fingerprintOf` 仍是 `env?.dedupKey ?? contentHash(env)` ⇒「sanitize 后重算、原始信封透传」两套行为并存 | **口径写死：调用方自带 `dedupKey` 一律重算、不透传**（`src/envelope.js` 里 `envelope.dedupKey = contentHash(envelope)`）。C2 若要认调用方的键，必须自己重算同一份内容哈希，不得直接采信 `env.dedupKey`；跨进程对账按同一算法重算 |
 | SHOULD-4 | **comment 复用可能返回 `column=null`** | 既有卡没有 `column` 字段时，reuse 分支的 `card.column` 就是 `null`（`action` 仍是 `merge`） | **C2 只能按 `cardId` 更新既有卡**，不得把 `column=null` 当成「建卡列」去建新卡；`column` 缺失时按 C2 自己的列映射兜底，并建议 C2 在卡上补 `columnSource:'existing'|'route'` 标来源 |
 | SHOULD-5 | **没有长度上限** | 20 万字符的 `title`/`payload` 原样通过（C1 不截断是对的：截断会改内容哈希） | **长度上限与截断归 C2**：C2 落库/展示时截断（截断只影响展示层，**不得回写 `payloadDigest`**，否则幂等主键会漂）；信封与 payloadDigest 保持原样 |
 
-> **MUST-7 补充（SHOULD-2 相关）**：comment 的幂等键**只能取 `card.lastEnvelopeRef`**（本信封 `eventId`），**不得用 `card.eventKey`**——`eventKey` 在复用分支保持既有卡的键不变，语义是「这张卡对应哪个事件主键」，不是「这条评论的键」。
+> **MUST-7 补充（SHOULD-2 相关）**：comment 的幂等键**只能取 `card.lastEnvelopeRef`**（本信封 `eventId`），**不得用 `card.eventKey`**——`eventKey` 在复用分支保持既有卡的键不变，语义是「这张卡对应哪个事件主键」，不是「这条评论的键」。（该键**由谁消费**＝跨卡归属问题，见 §6.2）
 
 > 另有 SHOULD-6（定稿稿 §2.3 的 severity 原文与裁定 P-3 不同步）属产品侧文档口径，不在 C1 返工范围，已 @产品经理 补写。
+
+### 6.2 跨卡归属更正（2026-12-13 取证）—— SHOULD-2 不由 C2 承担，未决 #1 的责任方是 C3
+
+**取证对象**：C2 的实现不在 main、也不在本机任何 worktree，在 fork 分支 `task/DEV-002-7643f8ad` = `4324dba`（C2 卡 t-7643f8ad 已完成、评审 approved、自动验收通过）。
+
+| 核对 | 命令 | 结果 |
+|---|---|---|
+| C2 改动面 | `git diff --stat c384cb6..4324dba` | 6 文件：`AGENTS.md` / `index.js` / `package.json` / `src/host/event-key.js`（+33）/ `src/host/tools.js` / `tests/event-key.test.mjs`（+173） |
+| C2 是否含 severity / eventId / lastEnvelopeRef / proposedSeverity | `git diff c384cb6..4324dba -- index.js src/host/tools.js src/host/event-key.js` 内 grep `severity\|eventId\|lastEnvelopeRef\|proposedSeverity`（忽略大小写） | **命中 0 处** |
+| C2 幂等模块的键 | `git show 4324dba:src/host/event-key.js` 内 grep `eventId\|lastEnvelopeRef` | **命中 0 处**；该模块只有 `eventKey`（`sanitizeEventKey` / `findTaskByEventKey`） |
+
+**结论一（未决 #1 收口并改写责任方）**：C2 结构上**没有任何 severity 通道**——它只认 `eventKey`，既不读 C1 输出的 `card.severity`，也没有 `proposedSeverity` 的落点。因此「proposedSeverity 只升不降」这件事**问错了对象**：覆盖风险只可能发生在 **C3（消费 C1 输出的那一棒）**。
+⇒ **C3 交接契约强制条款（改写后）**：C3 消费 C1 的 `merge.proposedSeverity` 时**只升不降、不得直接覆盖 `card.severity`**；C2 无需承担此项。C1 侧该通道由 MUST-5 保证（主帖 `card.severity` 不被覆盖，新算严重级只进 `merge.proposedSeverity`）。
+
+**结论二（SHOULD-2 的执行方归属被证伪 → 目前无实现方）**：§6.1 原写「comment 族幂等由 C2 按 `eventId` 负责」——与实现不符：C2 没有 `eventId` / `lastEnvelopeRef` 入口，只有 `eventKey` 一把键；而 MUST-7 修好后 comment 复用分支的 `card.eventKey` 刻意保持既有卡的键（无键即 `null`），**评论自身没有可用的幂等键**（`card.lastEnvelopeRef` 是 C1 产出的字段，C2 不消费它）。⇒ **「评论重复投递幂等」当前没有任何实现方**：C2 无键可判重；能拿到 thread 上下文与 `card.lastEnvelopeRef` 的只有 C3 物化器。
+
+三条出路，**待架构师/产品裁定**（C1 不自推跨卡口径）：
+
+| 出路 | 内容 | 代价 |
+|---|---|---|
+| (a) 归 C3 | C3 在物化时按 `card.lastEnvelopeRef` 维护已见事件集合，命中即 `action='duplicate'` 且 `occurrences` 不增（与 §6.1 SHOULD-2 原意一致，只是执行方由 C2 改为 C3） | 无接口改动；C3 需多一张集合表 |
+| (b) 给 C2 加第二把键 | `lastEnvelopeRef`/`eventId` 独立于 `eventKey` 落库与查重 | 改 C2 已通过验收的接口面，代价大 |
+| (c) 明确不在本次范围 | 评论幂等暂不实现，`occurrences` 只当「到达次数」读 | 需产品接受「评论数会虚增」 |
+
+**在此之前的 C1 产出保持不变**：评论键走 `card.lastEnvelopeRef`（**不得用 `card.eventKey`**），`occurrences` 只能当「到达次数」读，不能当「唯一评论数」。
 
 ## 7. 负控的辨别力（变异验证）
 
